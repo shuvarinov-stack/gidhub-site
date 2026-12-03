@@ -1,0 +1,51 @@
+[
+  {
+    "name": "Свадебные приглашения",
+    "size": "100 × 150 мм",
+    "price": 90,
+    "title": "Wedding",
+    "color": "#c6b7a0"
+  },
+  {
+    "name": "Визитки",
+    "size": "90 × 50 мм",
+    "price": 15,
+    "title": "Maison",
+    "color": "#999e91"
+  },
+  {
+    "name": "Сертификаты",
+    "size": "A5",
+    "price": 120,
+    "title": "Gift certificate",
+    "color": "#c4a99a"
+  },
+  {
+    "name": "Наклейки",
+    "size": "50 × 50 мм",
+    "price": 20,
+    "title": "GID",
+    "color": "#b8b2a1"
+  },
+  {
+    "name": "Конверты",
+    "size": "До A6",
+    "price": 80,
+    "title": "For you",
+    "color": "#b2a18c"
+  },
+  {
+    "name": "Фотопечать",
+    "size": "100 × 150 мм",
+    "price": 35,
+    "title": "Memories",
+    "color": "#a4a9a0"
+  },
+  {
+    "name": "Подарочная упаковка",
+    "size": "Малый формат A4",
+    "price": 150,
+    "title": "With love",
+    "color": "#c4b8a7"
+  }
+]
