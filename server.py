@@ -1,6 +1,12 @@
 import os,json,hmac,base64,urllib.request,urllib.error,secrets
-import psycopg
-from psycopg.types.json import Jsonb
+try:
+    import psycopg
+    from psycopg.types.json import Jsonb
+except ImportError:
+    import subprocess,sys
+    subprocess.check_call([sys.executable,'-m','pip','install','-r','requirements.txt'])
+    import psycopg
+    from psycopg.types.json import Jsonb
 from urllib.parse import urlparse
 DB=os.environ.get('DATABASE_URL','')
 BOT=os.environ.get('TELEGRAM_BOT_TOKEN','')
