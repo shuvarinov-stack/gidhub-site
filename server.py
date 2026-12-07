@@ -287,7 +287,9 @@ class Handler(BaseHTTPRequestHandler):
                 row=c.execute('SELECT payload FROM orders WHERE id=%s',(oid,)).fetchone()
                 if not row:return self.send(404,'Заказ не найден')
                 item=row[0]['items'][int(idx)]
-                if 'визит' not in item['name'].lower():raise ValueError('Раскладка A4 пока доступна только для визиток')
+                invitation='приглаш' in item['name'].lower()
+                if not invitation and 'визит' not in item['name'].lower():raise ValueError('Раскладка A4 доступна для визиток и приглашений')
+                per_sheet=2 if invitation else 10
                 sources={}
                 t=item.get('template')
                 if t:
@@ -319,16 +321,16 @@ class Handler(BaseHTTPRequestHandler):
                             else:raise ValueError('Загрузите одностраничный PDF для каждой стороны или один двухстраничный PDF (лицо и оборот)')
                         else:sources[side]=('image',raw,0)
             if not sources:raise ValueError('В заказе ещё нет готового макета')
-            qty=int(item['qty']);sheets=math.ceil(qty/10)
+            qty=int(item['qty']);sheets=math.ceil(qty/per_sheet)
             default_mode='both' if len(sources)==2 else next(iter(sources))
             mode=q.get('mode',[default_mode])[0];flip=q.get('flip',['long'])[0]
             first=int(q.get('start',['1'])[0]);count=int(q.get('count',['100'])[0]);marks=q.get('marks',['yes'])[0]=='yes'
             if download:
                 if not PREVIEW_LOCK.acquire(blocking=False):return self.send(429,'Повторите запрос')
-                try:pdf=make_pdf(sources,qty,mode,flip,first,count,marks)
+                try:pdf=make_pdf(sources,qty,mode,flip,first,count,marks,product='invitation' if invitation else 'card')
                 finally:PREVIEW_LOCK.release()
                 self.send_response(200);self.send_header('Content-Type','application/pdf');self.send_header('Content-Disposition','inline; filename="GID-'+oid+'-'+mode+'-A4.pdf"');self.send_header('Cache-Control','private, no-store');self.send_header('X-Content-Type-Options','nosniff');self.send_header('Content-Length',str(len(pdf)));self.end_headers();self.wfile.write(pdf);return
-            body='<h1>Макет для печати</h1><p>Заказ № '+escape(oid)+' · '+str(qty)+' визиток · 90 × 50 мм</p><article><h2>Лист A4</h2><p><strong>10 визиток на листе</strong> · '+str(sheets)+' листов бумаги. Последний лист содержит остаток тиража.</p>'
+            body='<h1>Макет для печати</h1><p>Заказ № '+escape(oid)+' · '+str(qty)+(' приглашений · 100 × 150 мм' if invitation else ' визиток · 90 × 50 мм')+'</p><article><h2>Лист A4</h2><p><strong>'+('2 приглашения на листе (альбомная ориентация)' if invitation else '10 визиток на листе')+'</strong> · '+str(sheets)+' листов бумаги. Последний лист содержит остаток тиража.</p>'
             if len(sources)==1:body+='<p>В заказе загружена только '+('лицевая' if 'front' in sources else 'оборотная')+' сторона. Печать односторонняя.</p>'
             else:body+='<p>Доступны обе стороны. В двустороннем PDF страницы чередуются: лицо, оборот.</p>'
             body+='<form method="get" action="/admin/print.pdf" style="display:grid;gap:12px"><input type="hidden" name="order" value="'+oid+'"><input type="hidden" name="item" value="'+idx+'"><label>Стороны<select name="mode" style="display:block;width:100%">'
@@ -592,7 +594,7 @@ class Handler(BaseHTTPRequestHandler):
                     for fi,f in enumerate(item.get('files',[])):
                         side_label={'front':'Лицевая сторона','back':'Оборотная сторона'}.get(f.get('side'),'Макет')
                         body+='<p><a href="/admin/order-file?order='+escape(oid)+'&amp;item='+str(ix)+'&amp;file='+str(fi)+'">'+side_label+': скачать '+escape(f['name'])+'</a> · '+str(round(f['size']/1024))+' КБ</p>'
-                    if 'визит' in item['name'].lower() and (item.get('template') or item.get('files')):
+                    if ('визит' in item['name'].lower() or 'приглаш' in item['name'].lower()) and (item.get('template') or item.get('files')):
                         body+='<p><a style="display:inline-block;background:#2459ba;color:white;padding:12px 16px;border-radius:8px;text-decoration:none;font-weight:bold" href="/admin/print?order='+escape(oid)+'&amp;item='+str(ix)+'">Макет для печати A4</a></p>'
                     t=item.get('template')
                     if t:
