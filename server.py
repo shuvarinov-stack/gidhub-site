@@ -71,7 +71,7 @@ def clean_template_fields(value):
     return d
 
 def template_svg(tid,side,fields):
-    if not re.fullmatch(r'B(?:0[1-9]|[1-6][0-9]|70)',tid) or side not in ('front','back'):raise ValueError('Неизвестный шаблон')
+    if not re.fullmatch(r'B(?:0[1-9]|[1-6][0-9]|7[0-3])',tid) or side not in ('front','back'):raise ValueError('Неизвестный шаблон')
     if not PRIVATE_CORE or quickjs is None:raise RuntimeError('Preview unavailable')
     ctx=quickjs.Context()
     ctx.set_memory_limit(32*1024*1024)
@@ -269,7 +269,7 @@ class Handler(BaseHTTPRequestHandler):
 # Test the actual PNG generator on known non-customer data before serving.
 if PRIVATE_CORE:
     try:
-        for tid,side in [('B01','front'),('B01','back'),('B70','front')]:
+        for tid,side in [('B01','front'),('B01','back'),('B70','front')]+[(tid,side) for tid in ('B71','B72','B73') for side in ('front','back')]:
             img=cached_preview(tid,side)
             if not bytes(img).startswith(b'\x89PNG\r\n\x1a\n'):raise RuntimeError('Invalid PNG output')
             print('GID preview self-test OK:',tid,side,len(img),flush=True)
