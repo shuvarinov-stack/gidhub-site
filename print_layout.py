@@ -1,0 +1,65 @@
+"""A4 business card imposition, 90 x 50 mm, without watermarks."""
+import math
+import fitz
+
+MM=72/25.4
+W,H=210*MM,297*MM
+CARD_W,CARD_H=90*MM,50*MM
+GAP=2*MM
+X=(W-2*CARD_W-GAP)/2
+Y=(H-5*CARD_H-4*GAP)/2
+
+def card_rect(slot,reverse=False,flip='long'):
+    row,col=divmod(slot,2)
+    if reverse:
+        if flip=='long':col=1-col
+        else:row=4-row
+    x=X+col*(CARD_W+GAP)
+    y=Y+row*(CARD_H+GAP)
+    return fitz.Rect(x,y,x+CARD_W,y+CARD_H)
+
+def crop_marks(page,rect):
+    d=.35*MM
+    l=.8*MM
+    for x,sign in ((rect.x0,-1),(rect.x1,1)):
+        for y,ysign in ((rect.y0,-1),(rect.y1,1)):
+            page.draw_line((x+sign*d,y),(x+sign*(d+l),y),color=(0,0,0),width=.25)
+            page.draw_line((x,y+ysign*d),(x,y+ysign*(d+l)),color=(0,0,0),width=.25)
+
+def make_pdf(sources,quantity,mode='both',flip='long',start=1,count=100,marks=True):
+    if not 1<=quantity<=10000 or flip not in ('long','short') or mode not in ('front','back','both'):
+        raise ValueError('Некорректные настройки печати')
+    sides=['front','back'] if mode=='both' else [mode]
+    if any(side not in sources for side in sides):raise ValueError('В заказе отсутствует выбранная сторона')
+    total=math.ceil(quantity/10)
+    if not 1<=start<=total or not 1<=count<=100:raise ValueError('Некорректный диапазон листов')
+    docs={}
+    xrefs={}
+    out=fitz.open()
+    try:
+        for side in sides:
+            kind,raw,pno=sources[side]
+            if kind=='pdf':
+                doc=fitz.open(stream=raw,filetype='pdf')
+                docs[side]=doc
+                if doc.needs_pass or not 0<=pno<len(doc):raise ValueError('PDF защищён или не содержит нужную страницу')
+        for sheet in range(start-1,min(total,start-1+count)):
+            n=min(10,quantity-sheet*10)
+            for side in sides:
+                page=out.new_page(width=W,height=H)
+                reverse=side=='back' and 'front' in sources
+                kind,raw,pno=sources[side]
+                for slot in range(n):
+                    rect=card_rect(slot,reverse,flip)
+                    if kind=='pdf':
+                        page.show_pdf_page(rect,docs[side],pno,keep_proportion=True)
+                    elif side in xrefs:
+                        page.insert_image(rect,xref=xrefs[side],keep_proportion=True)
+                    else:
+                        xrefs[side]=page.insert_image(rect,stream=raw,keep_proportion=True)
+                    if marks:crop_marks(page,rect)
+        out.set_metadata({'title':'GID PRINT STUDIO — A4 90 x 50 mm','creator':'GID Print Studio'})
+        return out.tobytes(garbage=3,deflate=True)
+    finally:
+        out.close()
+        for doc in docs.values():doc.close()
