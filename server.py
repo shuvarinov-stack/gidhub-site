@@ -28,13 +28,137 @@ CSRF=secrets.token_urlsafe(32)
 STATUSES=['Новый','Подтверждён','В производстве','Готов к выдаче','Выполнен','Отменён']
 PAGE="<!doctype html><html lang=\"ru\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>GID Admin</title><style>*{box-sizing:border-box}body{margin:0;background:#f4f3ef;color:#242521;font:16px Arial}header{background:#242521;color:#fff;padding:22px 6%;display:flex;justify-content:space-between;align-items:center}header b{letter-spacing:3px}a{color:inherit}main{max-width:1000px;margin:auto;padding:24px}h1{font:36px Georgia;margin:12px 0}small{color:#777}.stats{background:white;border:1px solid #dedbd2;padding:20px;margin:20px 0;border-radius:12px}.products{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:16px}article{background:white;border:1px solid #dedbd2;padding:18px;border-radius:12px}label{display:block;font-size:13px;margin:10px 0;color:#555}input{display:block;width:100%;padding:12px;border:1px solid #ccc;border-radius:6px;font:16px Arial;margin-top:5px}input[type=color]{height:44px;padding:4px}button{border:0;border-radius:7px;background:#242521;color:white;padding:13px 18px;font:inherit;cursor:pointer}.remove{background:#f8e9e6;color:#9c3129}.bar{position:sticky;bottom:0;background:#f4f3ef;padding:15px 0;display:flex;gap:12px;flex-wrap:wrap}.gold{background:#a98d58;color:#171713}</style></head><body><header><b>GID / ADMIN</b><a href=\"https://shuvarinov-stack.github.io/gidhub-site/\">Магазин ↗</a><a href=\"/orders\">Заказы</a></header><main><small>УПРАВЛЕНИЕ МАГАЗИНОМ</small><h1>Каталог продукции</h1><p>Редактируйте товары и цены. Изменения появятся на сайте после публикации GitHub Pages.</p><div class=\"stats\"><strong id=\"count\"></strong><p id=\"notice\" role=\"status\"></p></div><form method=\"post\" id=\"form\"><input type=\"hidden\" name=\"sha\" value=\"__SHA__\"><input type=\"hidden\" name=\"catalog\" id=\"catalog\"><input type=\"hidden\" name=\"csrf\" value=\"__CSRF__\"><div class=\"products\" id=\"products\"></div><div class=\"bar\"><button type=\"button\" id=\"add\">+ Добавить товар</button><button class=\"gold\">Сохранить изменения</button></div></form></main><script type=\"application/json\" id=\"data\">__DATA__</script><script>const items=JSON.parse(document.getElementById('data').textContent);const root=document.getElementById('products');function render(){root.replaceChildren();document.getElementById('count').textContent=items.length+' товаров';items.forEach((p,i)=>{const a=document.createElement('article');const title=document.createElement('h3');title.textContent=p.name;const d=document.createElement('details');const summary=document.createElement('summary');summary.textContent=p.name+' — '+p.price+' ₽';d.append(summary);a.append(d);for(const [key,label,type] of [['name','Название','text'],['size','Размер','text'],['price','Цена, ₽','number'],['title','Текст на превью','text'],['color','Цвет превью','color']]){const l=document.createElement('label');l.textContent=label;const input=document.createElement('input');input.type=type;input.value=p[key];input.required=true;if(type==='number'){input.min=0;input.max=100000;input.step=1}else if(type==='text')input.maxLength=150;input.oninput=()=>{p[key]=type==='number'?Number(input.value):input.value;summary.textContent=p.name+' — '+p.price+' ₽'};l.append(input);d.append(l)}const b=document.createElement('button');b.type='button';b.className='remove';b.textContent='Удалить';b.onclick=()=>{if(items.length===1){alert('Оставьте хотя бы один товар');return}if(confirm('Удалить товар?')){items.splice(i,1);render()}};d.append(b);root.append(a)})}document.getElementById('add').onclick=()=>{if(items.length>=200)return;items.push({name:'Новый товар',size:'A4',price:100,title:'GID',color:'#c6b7a0'});render();root.lastElementChild.querySelector('details').open=true;root.lastElementChild.scrollIntoView({block:'center'})};document.getElementById('form').onsubmit=()=>{root.querySelectorAll('details').forEach(d=>d.open=true);document.getElementById('catalog').value=JSON.stringify(items)};if(location.search==='?saved=1')document.getElementById('notice').textContent='Каталог сохранён в GitHub.';render();</script></body></html>"
 ADMIN_CSS="body{margin:0;background:#f1f5f9;color:#17233a;font:16px Arial}header{background:#17233a;color:white;padding:18px;display:flex;gap:14px;align-items:center;flex-wrap:wrap}header a{text-decoration:none;padding:9px;border-radius:8px;background:#ffffff18}main{max-width:1000px;margin:auto;padding:20px}h1{font:bold 30px Arial}button{cursor:pointer}article{background:white;border:1px solid #dce3ed;border-radius:14px;padding:18px;margin:12px 0;overflow-wrap:anywhere}input,select,button{font:16px Arial;padding:12px;border-radius:8px;border:1px solid #cbd5e1}button{background:#2459ba;color:white;border:0} .metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin:20px 0}.metric{background:white;border-radius:12px;padding:16px}.metric b{display:block;font-size:26px;margin-top:8px}.muted{color:#64748b}.toolbar{display:flex;gap:10px;flex-wrap:wrap;margin:15px 0}.toolbar input{flex:1;min-width:160px}.tag{display:inline-block;background:#e8eefb;color:#2459ba;padding:6px 10px;border-radius:20px}details summary{cursor:pointer;font-weight:bold;padding:10px 0}form{display:flex;gap:8px;flex-wrap:wrap}form select{flex:1;min-width:150px} [hidden]{display:none!important}@media(max-width:600px){main{padding:14px}header{gap:8px}header b{width:100%}button{min-height:44px}}"
-ADMIN_NAV="<header><b>GID • Управление</b><a href=\"/orders\">Заказы</a><a href=\"/catalog\">Товары и цены</a><a href=\"https://shuvarinov-stack.github.io/gidhub-site/\">Магазин ↗</a></header>"
+ADMIN_NAV="<header><b>GID • Управление</b><a href=\"/orders\">Заказы</a><a href=\"/catalog\">Товары и цены</a><a href=\"/admin/templates\">Макеты</a><a href=\"https://shuvarinov-stack.github.io/gidhub-site/\">Магазин ↗</a></header>"
 def shell(title,body):
     return '<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+title+'</title><style>'+ADMIN_CSS+'</style>'+ADMIN_NAV+'<main>'+body+'</main></html>'
 def github(method='GET',data=None):
     req=urllib.request.Request('https://api.github.com/repos/'+REPO+'/contents/catalog.json',data=json.dumps(data).encode() if data else None,method=method,headers={'Authorization':'Bearer '+TOKEN,'Accept':'application/vnd.github+json','User-Agent':'GID-admin','Content-Type':'application/json'})
     with urllib.request.urlopen(req,timeout=15) as r:return json.load(r)
+
+# Private template source is supplied by Render, never returned to public visitors.
+import re, functools, threading
+from urllib.parse import parse_qs, urlsplit
+PRIVATE_HTML=os.environ.get('GID_PRIVATE_TEMPLATES_HTML','')
+PRIVATE_CORE=''
+if '<script>' in PRIVATE_HTML and 'let current=null' in PRIVATE_HTML:
+    PRIVATE_CORE=PRIVATE_HTML.split('<script>',1)[1].split('let current=null',1)[0]
+PREVIEW_LOCK=threading.BoundedSemaphore(2)
+try:
+    import quickjs, resvg_py
+except ImportError:
+    if PRIVATE_CORE:
+        try:
+            import subprocess,sys
+            subprocess.check_call([sys.executable,'-m','pip','install','--only-binary=:all:','quickjs==1.19.4','resvg_py>=0.3,<0.6'],timeout=100)
+        except Exception:
+            pass
+    try:
+        import quickjs, resvg_py
+    except ImportError:
+        quickjs=resvg_py=None
+
+def clean_template_fields(value):
+    if not isinstance(value,dict):raise ValueError('Некорректные данные')
+    limits={'company':40,'person':40,'role':45,'phone':32,'site':40,'address':55}
+    d={}
+    for key,n in limits.items():
+        if key in value:
+            if not isinstance(value[key],str) or len(value[key])>n:raise ValueError('Слишком длинное поле')
+            d[key]=''.join(ch for ch in value[key] if ord(ch)>=32)
+    if 'accent' in value:
+        if not isinstance(value['accent'],str) or not re.fullmatch(r'#[0-9a-fA-F]{6}',value['accent']):raise ValueError('Некорректный цвет')
+        d['accent']=value['accent']
+    return d
+
+def template_svg(tid,side,fields):
+    if not re.fullmatch(r'B(?:0[1-9]|[1-6][0-9]|70)',tid) or side not in ('front','back'):raise ValueError('Неизвестный шаблон')
+    if not PRIVATE_CORE or quickjs is None:raise RuntimeError('Preview unavailable')
+    ctx=quickjs.Context()
+    ctx.set_memory_limit(32*1024*1024)
+    ctx.set_time_limit(1)
+    ctx.eval(PRIVATE_CORE)
+    args=json.dumps([tid,side,fields],ensure_ascii=True)
+    return ctx.eval('(function(args){const t=templates.find(x=>x.id===args[0]);return svg(t,Object.assign(defaults(t),args[2]),args[1]==="back")})('+args+')')
+
+def preview_png(tid,side,fields):
+    if resvg_py is None:raise RuntimeError('Preview unavailable')
+    svg=template_svg(tid,side,fields)
+    watermark='<g transform="rotate(-22 45 25)" font-family="DejaVu Sans,sans-serif" font-weight="bold" font-size="5.3" text-anchor="middle" fill="#ffffff" stroke="#181818" stroke-width=".15" opacity=".70">'
+    for y in (10,24,38,52):
+        for x in (3,45,87):
+            watermark+='<text x="'+str(x)+'" y="'+str(y)+'">GID • ОБРАЗЕЦ</text>'
+    watermark+='</g>'
+    svg=svg.replace('</svg>',watermark+'</svg>')
+    return resvg_py.svg_to_bytes(svg_string=svg,width=360,height=200,font_family='DejaVu Sans')
+
+@functools.lru_cache(maxsize=160)
+def cached_preview(tid,side):
+    return preview_png(tid,side,{})
+
+def admin_editor(order_draft=None):
+    if not PRIVATE_HTML:return None
+    page=PRIVATE_HTML.replace('href="index.html"','href="https://shuvarinov-stack.github.io/gidhub-site/"')
+    page=page.replace('Перейти к заказу','К заказам')
+    page=page.replace("location.href='index.html#calc'","location.href='/orders'")
+    if order_draft:
+        safe=json.dumps(order_draft,ensure_ascii=True).replace('<','\\u003c')
+        inject="render();\nconst orderDraft="+safe+";const selected=templates.find(x=>x.id===orderDraft.id);if(selected){selectTemplate(selected);fields.forEach(k=>{if(typeof orderDraft[k]==='string')$(k).value=orderDraft[k]});renderEditor();}\n</script>"
+        page=page.replace('render();\n</script>',inject)
+    return page
+
+def draft_from_notes(notes):
+    match=re.search(r'(?:^|\n)Шаблон визитки: (B\d{2})\s+—',notes)
+    if not match:return None
+    draft={'id':match.group(1)}
+    for label,key in [('Компания','company'),('Имя','person'),('Услуги','role'),('Телефон на визитке','phone'),('Сайт','site'),('Адрес','address'),('Цвет','accent')]:
+        m=re.search(r'(?:^|\n)'+re.escape(label)+r': ([^\n]*)',notes)
+        if m:draft[key]=m.group(1).strip()
+    return draft
+
 class Handler(BaseHTTPRequestHandler):
+
+    def image_preview(self,post=False):
+        if post and self.headers.get('Origin')!=ORIGIN:return self.api(403,{'error':'Forbidden'})
+        if not PREVIEW_LOCK.acquire(blocking=False):return self.api(429,{'error':'Повторите через секунду'})
+        try:
+            if post:
+                n=int(self.headers.get('Content-Length','0'))
+                if not 0<n<=4000:raise ValueError('Invalid size')
+                p=json.loads(self.rfile.read(n));tid=p['id'];side=p['side'];fields=clean_template_fields(p.get('fields',{}))
+                img=preview_png(tid,side,fields)
+            else:
+                q=parse_qs(urlsplit(self.path).query);tid=q.get('id',[''])[0];side=q.get('side',['front'])[0]
+                img=cached_preview(tid,side)
+            self.send_response(200);self.send_header('Content-Type','image/png');self.send_header('X-Content-Type-Options','nosniff');self.send_header('Access-Control-Allow-Origin',ORIGIN);self.send_header('Cache-Control','no-store' if post else 'public, max-age=86400');self.send_header('Content-Length',str(len(img)));self.end_headers();self.wfile.write(img)
+        except (ValueError,TypeError,KeyError):self.api(400,{'error':'Проверьте данные макета'})
+        except Exception:self.api(503,{'error':'Предпросмотр временно недоступен'})
+        finally:PREVIEW_LOCK.release()
+    def templates_admin(self):
+        try:
+            q=parse_qs(urlsplit(self.path).query);oid=q.get('order',[''])[0];draft=None
+            if oid:
+                if not re.fullmatch(r'[0-9a-f]{16}',oid):return self.send(400,'Некорректный заказ')
+                with db() as c:row=c.execute('SELECT payload FROM orders WHERE id=%s',(oid,)).fetchone()
+                if not row:return self.send(404,'Заказ не найден')
+                draft=draft_from_notes(row[0].get('notes',''))
+                if not draft:return self.send(400,'В заказе нет шаблона визитки')
+            page=admin_editor(draft)
+            if not page:return self.send(503,'Закрытая коллекция не настроена')
+            return self.send(200,page)
+        except Exception:return self.send(503,'Не удалось открыть редактор')
+    def payment(self):
+        try:
+            n=int(self.headers.get('Content-Length','0'))
+            if not 0<n<4000:raise ValueError()
+            f=parse_qs(self.rfile.read(n).decode())
+            if not hmac.compare_digest(f.get('csrf',[''])[0],CSRF) or f.get('paid',[''])[0] not in ('yes','no'):return self.send(403,'Forbidden')
+            oid=f['id'][0]
+            if not re.fullmatch(r'[0-9a-f]{16}',oid):raise ValueError()
+            with db() as c:
+                c.execute("UPDATE orders SET payload=jsonb_set(payload,'{paid}',%s::jsonb,true) WHERE id=%s",(json.dumps(f['paid'][0]=='yes'),oid))
+            self.send_response(303);self.send_header('Location','/orders');self.end_headers()
+        except Exception:return self.send(400,'Не удалось сохранить оплату')
+
     def send(self,status,body,typ='text/html; charset=utf-8'):
         self.send_response(status);self.send_header('Content-Type',typ);self.send_header('Cache-Control','no-store');self.send_header('X-Content-Type-Options','nosniff');self.send_header('X-Frame-Options','DENY');self.end_headers();self.wfile.write(body.encode())
     def auth(self):
@@ -45,7 +169,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(401);self.send_header('WWW-Authenticate','Basic realm="GID Admin"');self.end_headers();return False
         return True
     def do_OPTIONS(self):
-        if self.path!='/api/orders' or self.headers.get('Origin')!=ORIGIN:return self.send(403,'Forbidden')
+        if self.path not in ('/api/orders','/api/template-preview') or self.headers.get('Origin')!=ORIGIN:return self.send(403,'Forbidden')
         self.send_response(204);self.send_header('Access-Control-Allow-Origin',ORIGIN);self.send_header('Access-Control-Allow-Methods','POST, OPTIONS');self.send_header('Access-Control-Allow-Headers','Content-Type');self.end_headers()
     def api(self,status,data):
         self.send_response(status);self.send_header('Content-Type','application/json');self.send_header('Access-Control-Allow-Origin',ORIGIN);self.send_header('Cache-Control','no-store');self.end_headers();self.wfile.write(json.dumps(data,ensure_ascii=False).encode())
@@ -88,7 +212,9 @@ class Handler(BaseHTTPRequestHandler):
             for oid,created,p,status in rows:
                 body+='<article data-status="'+escape(status)+'"><span class="tag">'+escape(status)+'</span><h2>'+escape(p['client'])+' · '+str(p['total'])+' ₽</h2><p>'+escape(p['contact'])+'</p><p class="muted">№ '+escape(oid)+' · '+escape(created.strftime('%d.%m.%Y %H:%M'))+' UTC</p><details><summary>Состав заказа и пожелания</summary><p>'+escape(p['notes'])+'</p>'
                 for item in p['items']:body+='<p>'+escape(item['name'])+' · '+str(item['qty'])+' шт. · '+escape(item['stock'])+' · '+escape(item['design'])+'</p>'
-                body+='</details><form method="post" action="/orders"><input type="hidden" name="csrf" value="'+CSRF+'"><input type="hidden" name="id" value="'+escape(oid)+'"><select name="status">'+''.join('<option'+(' selected' if x==status else '')+'>'+x+'</option>' for x in STATUSES)+'</select><button>Сохранить</button></form></article>'
+                body+='</details><p><strong>'+('Оплачен' if p.get('paid') else 'Оплата не подтверждена')+'</strong></p><form method="post" action="/orders/payment"><input type="hidden" name="csrf" value="'+CSRF+'"><input type="hidden" name="id" value="'+escape(oid)+'"><input type="hidden" name="paid" value="'+('no' if p.get('paid') else 'yes')+'"><button>'+('Снять отметку оплаты' if p.get('paid') else 'Подтвердить оплату')+'</button></form>'
+                if draft_from_notes(p.get('notes','')):body+='<p><a href="/admin/templates?order='+escape(oid)+'">Открыть макет заказа / печать</a></p>'
+                body+='<form method="post" action="/orders"><input type="hidden" name="csrf" value="'+CSRF+'"><input type="hidden" name="id" value="'+escape(oid)+'"><select name="status">'+''.join('<option'+(' selected' if x==status else '')+'>'+x+'</option>' for x in STATUSES)+'</select><button>Сохранить</button></form></article>'
             body+='<script>const q=document.getElementById("q"),f=document.getElementById("filter");function filter(){document.querySelectorAll("article[data-status]").forEach(a=>a.hidden=(!a.textContent.toLowerCase().includes(q.value.toLowerCase())||(f.value&&a.dataset.status!==f.value)))}q.oninput=f.onchange=filter;</script>'
             self.send(200,shell('Заказы GID',body))
         except Exception:self.send(503,shell('Заказы GID','<h1>База заказов недоступна</h1><p>Проверьте DATABASE_URL в Render и попробуйте обновить страницу.</p><a href="/catalog">Перейти к товарам</a>'))
@@ -96,7 +222,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200);self.end_headers()
     def do_GET(self):
         if self.path=='/health':return self.send(200,'ok','text/plain')
+        if urlsplit(self.path).path=='/api/template-preview':return self.image_preview()
         if not self.auth():return
+        if urlsplit(self.path).path=='/admin/templates':return self.templates_admin()
         if self.path in ('/','/orders'):return self.orders_page()
         try:
             if not TOKEN:raise ValueError('Настройте GITHUB_TOKEN в Render')
@@ -105,7 +233,9 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:self.send(503,escape(str(e)))
     def do_POST(self):
         if self.path=='/api/orders':return self.order()
+        if self.path=='/api/template-preview':return self.image_preview(True)
         if not self.auth():return
+        if self.path=='/orders/payment':return self.payment()
         if self.path=='/orders':
             try:
                 n=int(self.headers.get('Content-Length','0'))
