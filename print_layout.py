@@ -40,11 +40,21 @@ def certificate_rect(slot,reverse=False,flip='long'):
     y=(W-148*MM)/2
     return fitz.Rect(x,y,x+210*MM,y+148*MM)
 
+def sticker_rect(slot,reverse=False,flip='long'):
+    # 3 columns × 5 rows of 50 mm squares with 2 mm gaps.
+    row,col=divmod(slot,3)
+    if reverse:
+        if flip=='long':col=2-col
+        else:row=4-row
+    x=(W-154*MM)/2+col*52*MM
+    y=(H-258*MM)/2+row*52*MM
+    return fitz.Rect(x,y,x+50*MM,y+50*MM)
+
 def make_pdf(sources,quantity,mode='both',flip='long',start=1,count=100,marks=True,product='card'):
-    if product not in ('card','invitation','certificate'):raise ValueError('Неизвестный формат')
-    per_sheet={'card':10,'invitation':2,'certificate':1}[product]
+    if product not in ('card','invitation','certificate','sticker'):raise ValueError('Неизвестный формат')
+    per_sheet={'card':10,'invitation':2,'certificate':1,'sticker':15}[product]
     page_w,page_h=(H,W) if product in ('invitation','certificate') else (W,H)
-    slot_rect={'card':card_rect,'invitation':invitation_rect,'certificate':certificate_rect}[product]
+    slot_rect={'card':card_rect,'invitation':invitation_rect,'certificate':certificate_rect,'sticker':sticker_rect}[product]
     if not 1<=quantity<=10000 or flip not in ('long','short') or mode not in ('front','back','both'):
         raise ValueError('Некорректные настройки печати')
     sides=['front','back'] if mode=='both' else [mode]
@@ -76,7 +86,7 @@ def make_pdf(sources,quantity,mode='both',flip='long',start=1,count=100,marks=Tr
                     else:
                         xrefs[side]=page.insert_image(rect,stream=raw,keep_proportion=True)
                     if marks:crop_marks(page,rect)
-        out.set_metadata({'title':'GID PRINT STUDIO — A4 '+({'card':'90 x 50 mm','invitation':'100 x 150 mm','certificate':'210 x 148 mm'}[product]),'creator':'GID Print Studio'})
+        out.set_metadata({'title':'GID PRINT STUDIO — A4 '+({'card':'90 x 50 mm','invitation':'100 x 150 mm','certificate':'210 x 148 mm','sticker':'50 x 50 mm'}[product]),'creator':'GID Print Studio'})
         return out.tobytes(garbage=3,deflate=True)
     finally:
         out.close()
