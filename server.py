@@ -7,6 +7,15 @@ except ImportError:
     subprocess.check_call([sys.executable,'-m','pip','install','-r','requirements.txt'])
     import psycopg
     from psycopg.types.json import Jsonb
+try:
+    import fitz
+except ImportError:
+    try:
+        import subprocess,sys
+        subprocess.check_call([sys.executable,'-m','pip','install','PyMuPDF>=1.26,<1.27'],timeout=120)
+        import fitz
+    except Exception:
+        fitz=None
 from urllib.parse import urlparse
 DB=os.environ.get('DATABASE_URL','')
 BOT=os.environ.get('TELEGRAM_BOT_TOKEN','')
@@ -267,6 +276,70 @@ class Handler(BaseHTTPRequestHandler):
             fn,raw=row;raw=bytes(raw)
             self.send_response(200);self.send_header('Content-Type','application/octet-stream');self.send_header('Content-Disposition',"attachment; filename*=UTF-8''"+quote(fn,safe=''));self.send_header('X-Content-Type-Options','nosniff');self.send_header('Cache-Control','private, no-store');self.send_header('Content-Length',str(len(raw)));self.end_headers();self.wfile.write(raw)
         except Exception:return self.send(404,'Файл недоступен')
+    def print_order(self,download=False):
+        try:
+            import math
+            from print_layout import make_pdf
+            q=parse_qs(urlsplit(self.path).query)
+            oid=q.get('order',[''])[0];idx=q.get('item',[''])[0]
+            if not re.fullmatch(r'[0-9a-f]{16}',oid) or not idx.isdigit() or int(idx)>29:raise ValueError('Некорректный заказ')
+            with db() as c:
+                row=c.execute('SELECT payload FROM orders WHERE id=%s',(oid,)).fetchone()
+                if not row:return self.send(404,'Заказ не найден')
+                item=row[0]['items'][int(idx)]
+                if 'визит' not in item['name'].lower():raise ValueError('Раскладка A4 пока доступна только для визиток')
+                sources={}
+                t=item.get('template')
+                if t:
+                    if resvg_py is None:raise RuntimeError('Рендер недоступен')
+                    fields=clean_template_fields(t)
+                    if not PREVIEW_LOCK.acquire(blocking=False):return self.send(429,'Повторите запрос')
+                    try:
+                        for side in ('front','back'):
+                            svg=template_svg(t['id'],side,fields)
+                            svg=svg.replace('width="90mm" height="50mm"','width="2126" height="1181"',1)
+                            png=resvg_py.svg_to_bytes(svg_string=svg,width=2126,height=1181,dpi=96.0,font_family='DejaVu Sans',sans_serif_family='DejaVu Sans',serif_family='DejaVu Serif')
+                            sources[side]=('image',png,0)
+                    finally:PREVIEW_LOCK.release()
+                else:
+                    files=item.get('files',[])
+                    for fi,f in enumerate(files):
+                        side=f.get('side') or ('front' if fi==0 else 'back')
+                        if side in sources:raise ValueError('Уточните стороны макета')
+                        stored=c.execute('SELECT content FROM order_files WHERE order_id=%s AND line_no=%s AND file_no=%s',(oid,int(idx),fi)).fetchone()
+                        if not stored:raise ValueError('Файл заказа отсутствует')
+                        raw=bytes(stored[0])
+                        if raw.startswith(b'%PDF-'):
+                            with fitz.open(stream=raw,filetype='pdf') as source:
+                                if source.needs_pass:raise ValueError('PDF защищён паролем')
+                                pages=len(source)
+                            if pages==2 and len(files)==1 and side=='front':
+                                sources['front']=('pdf',raw,0);sources['back']=('pdf',raw,1)
+                            elif pages==1:sources[side]=('pdf',raw,0)
+                            else:raise ValueError('Загрузите одностраничный PDF для каждой стороны или один двухстраничный PDF (лицо и оборот)')
+                        else:sources[side]=('image',raw,0)
+            if not sources:raise ValueError('В заказе ещё нет готового макета')
+            qty=int(item['qty']);sheets=math.ceil(qty/10)
+            default_mode='both' if len(sources)==2 else next(iter(sources))
+            mode=q.get('mode',[default_mode])[0];flip=q.get('flip',['long'])[0]
+            first=int(q.get('start',['1'])[0]);count=int(q.get('count',['100'])[0]);marks=q.get('marks',['yes'])[0]=='yes'
+            if download:
+                if not PREVIEW_LOCK.acquire(blocking=False):return self.send(429,'Повторите запрос')
+                try:pdf=make_pdf(sources,qty,mode,flip,first,count,marks)
+                finally:PREVIEW_LOCK.release()
+                self.send_response(200);self.send_header('Content-Type','application/pdf');self.send_header('Content-Disposition','inline; filename="GID-'+oid+'-'+mode+'-A4.pdf"');self.send_header('Cache-Control','private, no-store');self.send_header('X-Content-Type-Options','nosniff');self.send_header('Content-Length',str(len(pdf)));self.end_headers();self.wfile.write(pdf);return
+            body='<h1>Макет для печати</h1><p>Заказ № '+escape(oid)+' · '+str(qty)+' визиток · 90 × 50 мм</p><article><h2>Лист A4</h2><p><strong>10 визиток на листе</strong> · '+str(sheets)+' листов бумаги. Последний лист содержит остаток тиража.</p>'
+            if len(sources)==1:body+='<p>В заказе загружена только '+('лицевая' if 'front' in sources else 'оборотная')+' сторона. Печать односторонняя.</p>'
+            else:body+='<p>Доступны обе стороны. В двустороннем PDF страницы чередуются: лицо, оборот.</p>'
+            body+='<form method="get" action="/admin/print.pdf" style="display:grid;gap:12px"><input type="hidden" name="order" value="'+oid+'"><input type="hidden" name="item" value="'+idx+'"><label>Стороны<select name="mode" style="display:block;width:100%">'
+            for key,label in [('both','Обе стороны'),('front','Только лицевая'),('back','Только оборотная')]:
+                if (key=='both' and len(sources)==2) or key in sources:body+='<option value="'+key+'"'+(' selected' if key==default_mode else '')+'>'+label+'</option>'
+            body+='</select></label><label>Переворот бумаги<select name="flip" style="display:block;width:100%"><option value="long">По длинной стороне</option><option value="short">По короткой стороне</option></select></label><label>Метки реза<select name="marks" style="display:block;width:100%"><option value="yes">Показать</option><option value="no">Без меток</option></select></label><label>С какого листа<input type="number" name="start" min="1" max="'+str(sheets)+'" value="1" required></label><label>Количество листов за раз<input type="number" name="count" min="1" max="100" value="'+str(min(sheets,100))+'" required></label><button type="submit">Открыть PDF для печати</button></form></article><p>Настройки принтера: A4, масштаб 100% (фактический размер), без подгонки. Для двусторонней печати выберите такой же способ переворота. Сначала сделайте пробный лист. Макеты с другим соотношением сторон сохраняют пропорции и могут иметь белые поля; вылеты не добавляются автоматически.</p><a href="/orders">Вернуться к заказам</a>'
+            return self.send(200,shell('Макет A4',body))
+        except (ValueError,KeyError,IndexError,TypeError) as exc:return self.send(400,shell('Макет недоступен','<h1>Не удалось подготовить макет</h1><p>'+escape(str(exc))+'</p><a href="/orders">К заказам</a>'))
+        except Exception as exc:
+            self.log_error('Print layout failed: %s',type(exc).__name__)
+            return self.send(503,shell('Печать недоступна','<h1>Макет временно недоступен</h1><p>Проверьте исходные файлы и повторите попытку.</p><a href="/orders">К заказам</a>'))
     def order_preview(self):
         try:
             q=parse_qs(urlsplit(self.path).query)
@@ -519,6 +592,8 @@ class Handler(BaseHTTPRequestHandler):
                     for fi,f in enumerate(item.get('files',[])):
                         side_label={'front':'Лицевая сторона','back':'Оборотная сторона'}.get(f.get('side'),'Макет')
                         body+='<p><a href="/admin/order-file?order='+escape(oid)+'&amp;item='+str(ix)+'&amp;file='+str(fi)+'">'+side_label+': скачать '+escape(f['name'])+'</a> · '+str(round(f['size']/1024))+' КБ</p>'
+                    if 'визит' in item['name'].lower() and (item.get('template') or item.get('files')):
+                        body+='<p><a style="display:inline-block;background:#2459ba;color:white;padding:12px 16px;border-radius:8px;text-decoration:none;font-weight:bold" href="/admin/print?order='+escape(oid)+'&amp;item='+str(ix)+'">Макет для печати A4</a></p>'
                     t=item.get('template')
                     if t:
                         base='/admin/order-preview?order='+escape(oid)+'&amp;item='+str(ix)
@@ -553,6 +628,8 @@ class Handler(BaseHTTPRequestHandler):
         if urlsplit(self.path).path=='/pay':return self.customer_payment()
         if not self.auth():return
         if urlsplit(self.path).path=='/admin/templates':return self.templates_admin()
+        if urlsplit(self.path).path=='/admin/print':return self.print_order()
+        if urlsplit(self.path).path=='/admin/print.pdf':return self.print_order(True)
         if urlsplit(self.path).path=='/admin/order-file':return self.order_file()
         if urlsplit(self.path).path=='/admin/order-preview':return self.order_preview()
         if urlsplit(self.path).path in ('/','/orders'):return self.orders_page()
