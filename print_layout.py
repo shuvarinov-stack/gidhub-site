@@ -50,11 +50,15 @@ def sticker_rect(slot,reverse=False,flip='long'):
     y=(H-258*MM)/2+row*52*MM
     return fitz.Rect(x,y,x+50*MM,y+50*MM)
 
+def envelope_rect(slot,reverse=False,flip='long'):
+    # Two separate single-sided A4 landscape assembly sheets.
+    return fitz.Rect(0,0,H,W)
+
 def make_pdf(sources,quantity,mode='both',flip='long',start=1,count=100,marks=True,product='card'):
-    if product not in ('card','invitation','certificate','sticker'):raise ValueError('Неизвестный формат')
-    per_sheet={'card':10,'invitation':2,'certificate':1,'sticker':15}[product]
-    page_w,page_h=(H,W) if product in ('invitation','certificate') else (W,H)
-    slot_rect={'card':card_rect,'invitation':invitation_rect,'certificate':certificate_rect,'sticker':sticker_rect}[product]
+    if product not in ('card','invitation','certificate','sticker','envelope'):raise ValueError('Неизвестный формат')
+    per_sheet={'card':10,'invitation':2,'certificate':1,'sticker':15,'envelope':1}[product]
+    page_w,page_h=(H,W) if product in ('invitation','certificate','envelope') else (W,H)
+    slot_rect={'card':card_rect,'invitation':invitation_rect,'certificate':certificate_rect,'sticker':sticker_rect,'envelope':envelope_rect}[product]
     if not 1<=quantity<=10000 or flip not in ('long','short') or mode not in ('front','back','both'):
         raise ValueError('Некорректные настройки печати')
     sides=['front','back'] if mode=='both' else [mode]
@@ -85,8 +89,8 @@ def make_pdf(sources,quantity,mode='both',flip='long',start=1,count=100,marks=Tr
                         page.insert_image(rect,xref=xrefs[side],keep_proportion=True)
                     else:
                         xrefs[side]=page.insert_image(rect,stream=raw,keep_proportion=True)
-                    if marks:crop_marks(page,rect)
-        out.set_metadata({'title':'GID PRINT STUDIO — A4 '+({'card':'90 x 50 mm','invitation':'100 x 150 mm','certificate':'210 x 148 mm','sticker':'50 x 50 mm'}[product]),'creator':'GID Print Studio'})
+                    if marks and product!='envelope':crop_marks(page,rect)
+        out.set_metadata({'title':'GID PRINT STUDIO — A4 '+({'card':'90 x 50 mm','invitation':'100 x 150 mm','certificate':'210 x 148 mm','sticker':'50 x 50 mm','envelope':'220 x 160 mm envelope sheets'}[product]),'creator':'GID Print Studio'})
         return out.tobytes(garbage=3,deflate=True)
     finally:
         out.close()

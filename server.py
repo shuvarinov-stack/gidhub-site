@@ -287,12 +287,13 @@ class Handler(BaseHTTPRequestHandler):
                 row=c.execute('SELECT payload FROM orders WHERE id=%s',(oid,)).fetchone()
                 if not row:return self.send(404,'Заказ не найден')
                 item=row[0]['items'][int(idx)]
+                envelope=item['name']=='Подарочные конверты A5'
                 invitation='приглаш' in item['name'].lower()
                 certificate='сертификат' in item['name'].lower()
                 sticker='наклей' in item['name'].lower()
-                if not invitation and not certificate and not sticker and 'визит' not in item['name'].lower():raise ValueError('Раскладка A4 доступна для визиток, приглашений, сертификатов и наклеек')
-                print_product='sticker' if sticker else 'certificate' if certificate else 'invitation' if invitation else 'card'
-                per_sheet={'card':10,'invitation':2,'certificate':1,'sticker':15}[print_product]
+                if not envelope and not invitation and not certificate and not sticker and 'визит' not in item['name'].lower():raise ValueError('Раскладка A4 доступна для визиток, приглашений, сертификатов и наклеек')
+                print_product='envelope' if envelope else 'sticker' if sticker else 'certificate' if certificate else 'invitation' if invitation else 'card'
+                per_sheet={'card':10,'invitation':2,'certificate':1,'sticker':15,'envelope':1}[print_product]
                 sources={}
                 t=item.get('template')
                 if t:
@@ -333,11 +334,12 @@ class Handler(BaseHTTPRequestHandler):
                 try:pdf=make_pdf(sources,qty,mode,flip,first,count,marks,product=print_product)
                 finally:PREVIEW_LOCK.release()
                 self.send_response(200);self.send_header('Content-Type','application/pdf');self.send_header('Content-Disposition','inline; filename="GID-'+oid+'-'+mode+'-A4.pdf"');self.send_header('Cache-Control','private, no-store');self.send_header('X-Content-Type-Options','nosniff');self.send_header('Content-Length',str(len(pdf)));self.end_headers();self.wfile.write(pdf);return
-            body='<h1>Макет для печати</h1><p>Заказ № '+escape(oid)+' · '+str(qty)+({'card':' визиток · 90 × 50 мм','invitation':' приглашений · 100 × 150 мм','certificate':' сертификатов · 210 × 148 мм','sticker':' наклеек · 50 × 50 мм'}[print_product])+'</p><article><h2>Лист A4</h2><p><strong>'+({'card':'10 визиток на листе','invitation':'2 приглашения на листе (альбомная ориентация)','certificate':'1 сертификат A5 на листе A4 (альбомная ориентация)','sticker':'15 квадратных наклеек на листе A4'}[print_product])+'</strong> · '+str(sheets)+' листов бумаги. Последний лист содержит остаток тиража.</p>'
-            if len(sources)==1:body+='<p>В заказе загружена только '+('лицевая' if 'front' in sources else 'оборотная')+' сторона. Печать односторонняя.</p>'
+            body='<h1>Макет для печати</h1><p>Заказ № '+escape(oid)+' · '+str(qty)+({'card':' визиток · 90 × 50 мм','invitation':' приглашений · 100 × 150 мм','certificate':' сертификатов · 210 × 148 мм','sticker':' наклеек · 50 × 50 мм','envelope':' конвертов · 220 × 160 мм'}[print_product])+'</p><article><h2>Лист A4</h2><p><strong>'+({'card':'10 визиток на листе','invitation':'2 приглашения на листе (альбомная ориентация)','certificate':'1 сертификат A5 на листе A4 (альбомная ориентация)','sticker':'15 квадратных наклеек на листе A4','envelope':'Два отдельных листа A4 на один конверт'}[print_product])+'</strong> · '+str(sheets*2 if envelope else sheets)+' листов бумаги. Последний лист содержит остаток тиража.</p>'
+            if envelope:body+='<p><strong>Печатать односторонне!</strong> Лист 1 — лицевая панель и клапан; лист 2 — задняя панель и клеевые клапаны. Сплошные линии реза, пунктир сгиба. Пара листов на один конверт.</p>'
+            elif len(sources)==1:body+='<p>В заказе загружена только '+('лицевая' if 'front' in sources else 'оборотная')+' сторона. Печать односторонняя.</p>'
             else:body+='<p>Доступны обе стороны. В двустороннем PDF страницы чередуются: лицо, оборот.</p>'
             body+='<form method="get" action="/admin/print.pdf" style="display:grid;gap:12px"><input type="hidden" name="order" value="'+oid+'"><input type="hidden" name="item" value="'+idx+'"><label>Стороны<select name="mode" style="display:block;width:100%">'
-            for key,label in [('both','Обе стороны'),('front','Только лицевая'),('back','Только оборотная')]:
+            for key,label in ([('both','Оба листа (односторонне)'),('front','Лист 1'),('back','Лист 2')] if envelope else [('both','Обе стороны'),('front','Только лицевая'),('back','Только оборотная')]):
                 if (key=='both' and len(sources)==2) or key in sources:body+='<option value="'+key+'"'+(' selected' if key==default_mode else '')+'>'+label+'</option>'
             body+='</select></label><label>Переворот бумаги<select name="flip" style="display:block;width:100%"><option value="long">По длинной стороне</option><option value="short">По короткой стороне</option></select></label><label>Метки реза<select name="marks" style="display:block;width:100%"><option value="yes">Показать</option><option value="no">Без меток</option></select></label><label>С какого листа<input type="number" name="start" min="1" max="'+str(sheets)+'" value="1" required></label><label>Количество листов за раз<input type="number" name="count" min="1" max="100" value="'+str(min(sheets,100))+'" required></label><button type="submit">Открыть PDF для печати</button></form></article><p>Настройки принтера: A4, масштаб 100% (фактический размер), без подгонки. Для двусторонней печати выберите такой же способ переворота. Сначала сделайте пробный лист. Макеты с другим соотношением сторон сохраняют пропорции и могут иметь белые поля; вылеты не добавляются автоматически.</p><a href="/orders">Вернуться к заказам</a>'
             return self.send(200,shell('Макет A4',body))
@@ -597,7 +599,7 @@ class Handler(BaseHTTPRequestHandler):
                     for fi,f in enumerate(item.get('files',[])):
                         side_label={'front':'Лицевая сторона','back':'Оборотная сторона'}.get(f.get('side'),'Макет')
                         body+='<p><a href="/admin/order-file?order='+escape(oid)+'&amp;item='+str(ix)+'&amp;file='+str(fi)+'">'+side_label+': скачать '+escape(f['name'])+'</a> · '+str(round(f['size']/1024))+' КБ</p>'
-                    if any(t in item['name'].lower() for t in ('визит','приглаш','сертификат','наклей')) and (item.get('template') or item.get('files')):
+                    if (item['name']=='Подарочные конверты A5' or any(t in item['name'].lower() for t in ('визит','приглаш','сертификат','наклей'))) and (item.get('template') or item.get('files')):
                         body+='<p><a style="display:inline-block;background:#2459ba;color:white;padding:12px 16px;border-radius:8px;text-decoration:none;font-weight:bold" href="/admin/print?order='+escape(oid)+'&amp;item='+str(ix)+'">Макет для печати A4</a></p>'
                     t=item.get('template')
                     if t:
