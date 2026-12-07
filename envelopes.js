@@ -2,7 +2,7 @@
 (function(root){
 'use strict';
 const C=root.GIDCertificates;if(!C)throw Error('Certificate library unavailable');
-const batches=Array.from({length:10},(_,i)=>C.designs.slice(i*10,i*10+10).map(d=>({id:'E'+d.id.slice(1),certificate:d.id,title:d.title,category:d.category})));
+const batches=Array.from({length:Math.ceil(C.designs.length/10)},(_,i)=>C.designs.slice(i*10,i*10+10).map(d=>({id:'E'+d.id.slice(1),certificate:d.id,title:d.title,category:d.category})));
 const designs=batches.flat();const get=id=>designs.find(d=>d.id===id),match=id=>designs.find(d=>d.certificate===id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
 function art(d,x,y,w,h){const s=C.svg(d.certificate);const inner=s.slice(s.indexOf('>')+1,s.indexOf('<text'));return '<svg x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" viewBox="0 0 2100 1480" preserveAspectRatio="none">'+inner+'</svg>'}
