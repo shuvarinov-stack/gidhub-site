@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Шаблоны визиток — GID PRINT STUDIO</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f4f1;color:#202124;font:15px/1.5 system-ui,-apple-system,Arial,sans-serif}a{color:inherit;text-decoration:none}header{position:sticky;top:0;z-index:3;background:#fff;border-bottom:1px solid #e8e4de;padding:14px max(5%,calc((100vw - 1200px)/2));display:flex;align-items:center;justify-content:space-between;gap:12px}.brand{font-weight:850;font-size:19px;letter-spacing:1px}.brand small{display:block;font-size:9px;letter-spacing:2px}.wrap{max-width:1200px;margin:auto;padding:28px 20px 70px}.intro{background:#242521;color:white;border-radius:20px;padding:32px;margin-bottom:24px}.intro h1{font-size:clamp(28px,5vw,48px);line-height:1.1;margin:8px 0}.eyebrow{letter-spacing:2px;color:#c5a770;font-size:11px;text-transform:uppercase}.intro p{max-width:620px;color:#e3ded6}.filters{display:flex;gap:8px;overflow:auto;margin:15px 0 22px;padding-bottom:4px}button,input,select{font:inherit}button{cursor:pointer;border:0;border-radius:9px;background:#242521;color:white;padding:11px 15px;min-height:44px}.filters button,.secondary{background:white;color:#242521;border:1px solid #dedbd4;white-space:nowrap}.filters button[aria-pressed=true]{background:#242521;color:white}input{width:100%;padding:11px;border:1px solid #ddd7cd;border-radius:8px;background:#fff;color:#222}label{display:block;font-size:13px;font-weight:600;margin:0 0 10px}label input{margin-top:5px;font-weight:400}.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}.tile{background:white;border:1px solid #e7e2da;border-radius:14px;overflow:hidden;padding:0;text-align:left;color:#222;min-width:0}.tile:hover{border-color:#ad9365}.mock{background:linear-gradient(145deg,#faf9f7,#e9e7e3);aspect-ratio:1.38;display:flex;flex-direction:column;justify-content:center;align-items:center;padding:12% 13%;gap:9%;overflow:hidden}.mock svg{display:block;width:100%;height:auto;transform:rotate(-8deg) skewX(-5deg);filter:drop-shadow(3px 5px 3px #0002)}.mock svg:first-child{box-shadow:0 2px #bbb,0 4px #eee,0 6px #bbb,0 8px #eee,0 10px #bbb}.tileinfo{padding:12px;display:block}.tileinfo b{display:block;font-size:15px}.tileinfo small{color:#777}.editor{background:#fff;border:1px solid #e4dfd6;border-radius:18px;padding:22px;margin:24px 0;scroll-margin-top:85px}.editor[hidden]{display:none}.editorgrid{display:grid;grid-template-columns:1.2fr 1fr;gap:24px}.preview{background:#f0ede7;padding:18px;border-radius:12px;display:grid;gap:14px;align-content:start}.preview svg{width:100%;height:auto;box-shadow:0 4px 12px #0002;display:block}.preview p{margin:0;color:#666;font-size:12px}.actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.actions button{flex:1}.fields{display:grid;grid-template-columns:1fr 1fr;gap:0 10px}.full{grid-column:1/-1}.hint{font-size:12px;color:#68635b}.editorhead{display:flex;justify-content:space-between;align-items:center;gap:12px}.editorhead h2{margin:0 0 16px}.empty{padding:20px;text-align:center}.count{color:#716d64;font-size:13px}.footer{text-align:center;color:#777;padding:25px} @media(max-width:700px){.wrap{padding:16px 10px 40px}.intro{padding:22px}.grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.tileinfo{padding:9px}.tileinfo b{font-size:13px}.editor{padding:12px}.editorgrid{grid-template-columns:1fr}.brand{font-size:16px}.mock{padding:11% 12%;gap:10%}.fields{grid-template-columns:1fr 1fr}}@media print{body>*{display:none!important}}
+</style></head><body><header><a class="brand" href="index.html">GID<small>PRINT STUDIO</small></a><a href="index.html">← В магазин</a></header><main class="wrap"><section class="intro"><span class="eyebrow">Коллекция дизайнов / 90 × 50 мм</span><h1>Визитки с вашим характером</h1><p>Выберите готовый дизайн, впишите свои данные и посмотрите обе стороны. Все образцы — демонстрационные макеты, не фотографии выполненных заказов.</p></section>
+<input id="search" type="search" placeholder="Поиск: автосервис, цветы, врач…" aria-label="Поиск шаблонов"><div class="filters" id="filters"></div><p class="count" id="count"></p>
+<section class="editor" id="editor" hidden><div class="editorhead"><h2 id="editorTitle">Редактор</h2><button class="secondary" id="close">Закрыть</button></div><div class="editorgrid"><div class="preview"><p>Лицевая сторона</p><div id="front"></div><p>Оборотная сторона</p><div id="back"></div></div><div><div class="fields"><label class="full">Название компании<input id="company" maxlength="40"></label><label class="full">Имя / специалист<input id="person" maxlength="40"></label><label class="full">Должность / услуги<input id="role" maxlength="45"></label><label>Телефон<input id="phone" maxlength="32"></label><label>Сайт / соцсеть<input id="site" maxlength="40"></label><label class="full">Адрес<input id="address" maxlength="55"></label><label>Акцентный цвет<input type="color" id="accent"></label></div><div class="actions"><button id="saveFront" class="secondary">SVG — лицо</button><button id="saveBack" class="secondary">SVG — оборот</button><button id="sheet" class="secondary">А4 / печать</button><button id="order">Перейти к заказу</button></div><p class="hint">Файлы SVG имеют размер 90 × 50 мм. А4 — две страницы по 10 визиток с метками реза, печать в масштабе 100%. Заказ оформляется в магазине; макет SVG можно сохранить для согласования.</p></div></div></section>
+<div class="grid" id="grid"></div><p class="empty" id="empty" hidden>Ничего не найдено. Попробуйте другое слово.</p></main><footer class="footer">GID PRINT STUDIO · Элиста · Каталог демонстрационных макетов</footer>
+<script>
+'use strict';
+const templates=[
+['B01','Премиум','Бизнес','VALORA','Бутик / премиум','lux','#161616','#e0b96f','#f8f2e8','diamond'],
+['B02','Деловой минимализм','Бизнес','FORMA','Деловые услуги','split','#f5f4ef','#243b56','#1d2630','grid'],
+['B03','Салон красоты','Красота','LUMIÈRE','Студия красоты','botanical','#f6e8e5','#a76b79','#593d48','flower'],
+['B04','Медицинский центр','Здоровье','МЕДИКА','Медицинские услуги','wave','#f1fafa','#118e92','#164b57','medical'],
+['B05','Строительная компания','Услуги','СТРОЙЛИНИЯ','Строительство и ремонт','split','#172533','#e9ad3f','#ffffff','building'],
+['B06','Автосервис','Авто','MOTOR LAB','Ремонт и обслуживание','speed','#141b22','#ed524d','#ffffff','car'],
+['B07','Ветеринарная клиника','Животные','ДОБРЫЙ ЛАП','Ветеринарные услуги','illustration','#f4e4d7','#aa674c','#50362f','cat'],
+['B08','Груминг','Животные','ЛАПКИ','Груминг и уход','illustration','#e4f0f3','#397f9a','#244757','dog'],
+['B09','Цветочный магазин','Творчество','БЛУМ','Цветы и букеты','botanical','#fbf3db','#d8a32b','#4a4937','flower'],
+['B10','Кофейня','Еда','ТЁПЛЫЙ УГОЛ','Кофе и десерты','stamp','#e9d8bd','#80533d','#432d27','coffee'],
+['B11','Фотограф','Творчество','СВЕТ','Фотография','split','#202226','#d9c9b0','#ffffff','camera'],
+['B12','Фитнес-тренер','Здоровье','ПУЛЬС','Персональные тренировки','speed','#202621','#b5dd47','#ffffff','fitness'],
+['B13','Недвижимость','Бизнес','КВАРТАЛ','Недвижимость','split','#e9edf0','#536c82','#263b4d','house'],
+['B14','Юрист','Бизнес','ПРАВО','Юридические услуги','lux','#1f2935','#c6ab78','#f9f3e8','scales'],
+['B15','Мастер маникюра','Красота','NUDE','Ногтевой сервис','botanical','#f5e8dc','#aa7960','#604438','nails'],
+['B16','Ресторан','Еда','СОЛЬ','Ресторан / доставка','stamp','#283c33','#e6c696','#fff8e9','food'],
+['B17','Детские праздники','Услуги','РАДУГА','Праздники для детей','wave','#fff7e2','#e47698','#4e4767','balloon'],
+['B18','Калмыцкий стиль','Бизнес','СТЕПЬ','Индивидуальные услуги','ornament','#fffaf0','#b81924','#302a26','knot']
+].map(([id,title,category,company,role,layout,bg,accent,ink,icon])=>({id,title,category,company,role,layout,bg,accent,ink,icon}));
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
+const icons={
+diamond:'<path d="M12 4 36 4 46 17 24 44 2 17Z M2 17h44 M12 4l12 40L36 4" />',
+grid:'<rect x="5" y="5" width="38" height="38" rx="3"/><path d="M24 5v38M5 24h38"/>',
+flower:'<path d="M24 42V24M24 34c-14 0-17-10-17-10 12-1 17 10 17 10M24 29c13 0 16-11 16-11-12 0-16 11-16 11"/><circle cx="24" cy="15" r="6"/><path d="M24 9C10-4 5 17 18 15M30 15C43 5 31-4 24 9M24 21C11 34 8 15 18 15M30 15c12 6 1 19-6 6"/>',
+medical:'<path d="M17 5h14v12h12v14H31v12H17V31H5V17h12Z"/>',
+building:'<path d="M3 43h42M9 43V19l15-12v36M24 18l15 7v18M14 25h5M14 32h5M29 29h5M29 36h5"/>',
+car:'<path d="M4 28 9 17l8-5h18l7 16 3 3v7H3v-7Z M9 28h30 M8 38v5M40 38v5"/><circle cx="12" cy="33" r="2"/><circle cx="36" cy="33" r="2"/>',
+cat:'<path d="M7 25 6 5l13 11h10L42 5l-1 20c0 12-7 18-17 18S7 37 7 25Z M20 29l4 4 4-4M24 33v4M3 30l10 2M35 32l10-2"/><path d="M14 25h4M30 25h4"/>',
+dog:'<path d="M12 14C0 8 1 29 10 30M36 14c12-6 11 15 2 16M12 14c5-9 19-9 24 0v15c0 20-24 20-24 0Z M18 24h1M29 24h1 M20 30h8l-4 5Z M24 35v4"/>',
+coffee:'<path d="M7 19h28v13c0 8-7 11-14 11S7 40 7 32Z M35 22h4c11 0 8 12-4 12M4 45h39M15 14c-6-7 6-7 0-13M25 14c-6-7 6-7 0-13"/>',
+camera:'<rect x="4" y="13" width="40" height="29" rx="4"/><path d="M15 13l4-7h10l4 7"/><circle cx="24" cy="27" r="9"/>',
+fitness:'<path d="M3 24h42M10 15v18M16 10v28M32 10v28M38 15v18" stroke-width="4"/>',
+house:'<path d="M3 23 24 5l21 18M9 19v24h30V19M19 43V29h10v14"/>',
+scales:'<path d="M24 4v39M10 43h28M4 13h40M10 13 3 29h14ZM38 13l-7 16h14Z"/>',
+nails:'<path d="M12 44V20c0-17 24-17 24 0v24Z M16 20c0-11 16-11 16 0v8H16Z M12 39h24"/>',
+food:'<path d="M7 4v13c0 8 12 8 12 0V4M13 4v40M35 4c-10 9-10 19 0 22v18M35 4v22"/>',
+balloon:'<ellipse cx="22" cy="18" rx="14" ry="16"/><path d="M22 34l-3 5h6ZM22 39c12 3-10 5 5 8"/>',
+knot:'<path d="M24 3 43 22 24 41 5 22 24 3 M24 13 33 22 24 31 15 22Z M5 22 0 27l9 9 8-8M43 22l5-5-9-9-8 8"/>'
+};
+function icon(t,x,y,size,color){return '<g transform="translate('+x+' '+y+') scale('+size/48+')" fill="none" stroke="'+color+'" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">'+icons[t.icon]+'</g>'}
+function txt(s,x,y,size,color,weight=400,anchor='start',max=75,serif=false){s=String(s||'');const fs=Math.min(size,max/Math.max(1,s.length*.57));return '<text x="'+x+'" y="'+y+'" font-size="'+fs+'" font-family="'+(serif?'Georgia,serif':'Arial,sans-serif')+'" font-weight="'+weight+'" text-anchor="'+anchor+'" fill="'+color+'">'+esc(s)+'</text>'}
+function design(t,d,back=false){const a=d.accent||t.accent,b=t.bg,k=t.ink;let s='<rect width="90" height="50" fill="'+b+'"/>';const serif=['lux','botanical','stamp','ornament'].includes(t.layout);
+if(!back){
+switch(t.layout){
+case'lux':s+='<rect x="2" y="2" width="86" height="46" fill="none" stroke="'+a+'" stroke-width=".35"/><path d="M0 39 Q46 5 90 0M0 45Q45 13 90 6" fill="none" stroke="'+a+'" stroke-width=".7" opacity=".8"/>'+icon(t,39,7,12,a)+txt(d.company,45,29,6,k,600,'middle',72,true)+txt(d.role,45,36,2.9,a,400,'middle',68);break;
+case'split':s+='<path d="M0 0H35L24 50H0Z" fill="'+a+'"/><path d="M30 0H34L23 50H19Z" fill="'+k+'" opacity=".22"/>'+icon(t,6,14,18,b)+txt(d.company,38,24,5.6,k,700,'start',48)+txt(d.role,38,31,2.8,k,400,'start',47);break;
+case'botanical':s+='<circle cx="81" cy="9" r="18" fill="'+a+'" opacity=".13"/><circle cx="5" cy="48" r="15" fill="'+a+'" opacity=".17"/><path d="M2 42Q22 5 43 2M54 48Q77 32 88 8" stroke="'+a+'" stroke-width=".6" fill="none"/>'+icon(t,38,6,14,a)+txt(d.company,45,29,6,k,500,'middle',76,true)+txt(d.role,45,36,3,k,400,'middle',74);break;
+case'wave':s+='<path d="M0 37Q30 49 55 31T90 27V50H0Z" fill="'+a+'"/><path d="M0 41Q35 55 66 34T90 33V50H0Z" fill="'+k+'" opacity=".25"/>'+icon(t,7,9,16,a)+txt(d.company,29,19,6,k,700,'start',57)+txt(d.role,29,27,3,k,400,'start',57);break;
+case'speed':s+='<path d="M66 0H90V50H46Z" fill="'+a+'" opacity=".9"/><path d="M56 0H61L40 50H35Z" fill="'+a+'"/>'+icon(t,62,15,20,k)+txt(d.company,5,21,6.3,k,800,'start',47)+txt(d.role,5,29,3,k,400,'start',43);break;
+case'illustration':s+='<circle cx="20" cy="25" r="17" fill="'+a+'" opacity=".18"/>'+icon(t,7,12,26,a)+txt(d.company,41,23,5.7,k,700,'start',44)+txt(d.role,41,30,2.7,k,400,'start',44);break;
+case'stamp':s+='<circle cx="45" cy="25" r="22" stroke="'+a+'" stroke-width=".5" fill="none"/><circle cx="45" cy="25" r="20" stroke="'+a+'" stroke-width=".3" stroke-dasharray="1 1" fill="none"/>'+icon(t,39,6,12,a)+txt(d.company,45,29,5.4,k,700,'middle',39,true)+txt(d.role,45,35,2.5,k,400,'middle',36);break;
+case'ornament':s+='<rect width="90" height="3" fill="'+a+'"/><rect y="47" width="90" height="3" fill="'+a+'"/>'+icon(t,39,6,12,a)+icon(t,4,19,9,a)+icon(t,77,19,9,a)+txt(d.company,45,30,7,k,700,'middle',60,true)+txt(d.role,45,37,3,k,400,'middle',60);break;
+}
+}else{
+s+='<rect x="0" y="0" width="3" height="50" fill="'+a+'"/><path d="M5 45H85" stroke="'+a+'" stroke-width=".45"/>'+icon(t,70,6,13,a)+txt(d.person||d.company,7,12,5,k,700,'start',58,serif)+txt(d.role,7,19,3,k,400,'start',60)+txt(d.phone,7,27,3.8,k,700,'start',77)+txt(d.site,7,34,3,k,400,'start',77)+txt(d.address,7,41,2.9,k,400,'start',77);
+}
+return s}
+function svg(t,d,back=false){return '<svg xmlns="http://www.w3.org/2000/svg" width="90mm" height="50mm" viewBox="0 0 90 50" role="img" aria-label="'+esc(t.title)+'">'+design(t,d,back)+'</svg>'}
+function defaults(t){return {company:t.company,person:'Ваше имя',role:t.role,phone:'+7 (___) ___-__-__',site:'Ваш сайт / соцсеть',address:'Ваш адрес',accent:t.accent}}
+let current=null, category='Все',fields=['company','person','role','phone','site','address','accent'];
+function data(){return Object.fromEntries(fields.map(x=>[x,$(x).value]))}
+function renderEditor(){if(!current)return;const d=data();$('front').innerHTML=svg(current,d);$('back').innerHTML=svg(current,d,true)}
+function selectTemplate(t){current=t;const d=defaults(t);fields.forEach(x=>$(x).value=d[x]);$('editorTitle').textContent=t.id+' · '+t.title;$('editor').hidden=false;renderEditor();$('editor').scrollIntoView({behavior:'smooth',block:'start'})}
+function render(){const q=$('search').value.toLowerCase().trim();const found=templates.filter(t=>(category==='Все'||t.category===category)&&[t.title,t.role,t.company,t.category,t.id].join(' ').toLowerCase().includes(q));$('grid').replaceChildren();found.forEach(t=>{const b=document.createElement('button');b.className='tile';const d=defaults(t);b.innerHTML='<span class="mock">'+svg(t,d)+svg(t,d,true)+'</span><span class="tileinfo"><b>'+esc(t.title)+'</b><small>'+t.id+' · 90 × 50 мм</small></span>';b.onclick=()=>selectTemplate(t);$('grid').append(b)});$('count').textContent='Шаблонов: '+found.length+' из '+templates.length;$('empty').hidden=!!found.length}
+['Все',...new Set(templates.map(t=>t.category))].forEach(c=>{const b=document.createElement('button');b.textContent=c;b.setAttribute('aria-pressed',String(c===category));b.onclick=()=>{category=c;[...$('filters').children].forEach(el=>el.setAttribute('aria-pressed',String(el===b)));render()};$('filters').append(b)});
+$('search').oninput=render;fields.forEach(x=>$(x).oninput=renderEditor);$('close').onclick=()=>{$('editor').hidden=true};
+function save(name,content){const u=URL.createObjectURL(new Blob([content],{type:'image/svg+xml;charset=utf-8'}));const a=document.createElement('a');a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),1500)}
+$('saveFront').onclick=()=>save('GID-'+current.id+'-front.svg',svg(current,data()));
+$('saveBack').onclick=()=>save('GID-'+current.id+'-back.svg',svg(current,data(),true));
+function a4(back){let s='<svg xmlns="http://www.w3.org/2000/svg" width="210mm" height="297mm" viewBox="0 0 210 297">';for(let r=0;r<5;r++)for(let c=0;c<2;c++){const x=13+c*94,y=15.5+r*54;s+='<g transform="translate('+x+' '+y+')">'+design(current,data(),back)+'</g>';for(const i of [0,90])for(const j of [0,50]){const xx=x+i,yy=y+j,dx=i===0?-1:1,dy=j===0?-1:1;s+='<path d="M'+(xx+dx*.5)+' '+yy+'h'+(dx*1.3)+' M'+xx+' '+(yy+dy*.5)+'v'+(dy*1.3)+'" stroke="#333" stroke-width=".12" fill="none"/>'}}return s+'</svg>'}
+$('sheet').onclick=()=>{const p=window.open('','_blank');if(!p){alert('Разрешите всплывающие окна для печати.');return}p.document.write('<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>GID A4</title><style>@page{size:A4;margin:0}body{margin:0}svg{display:block;page-break-after:always}svg:last-child{page-break-after:auto}</style></head><body>'+a4(false)+a4(true)+'</body></html>');p.document.close();p.focus();p.print()};
+$('order').onclick=()=>{const d=data();try{sessionStorage.setItem('gid-template-draft',JSON.stringify({id:current.id,title:current.title,...d}))}catch{}location.href='index.html#calc'};
+render();
+</script></body></html>
