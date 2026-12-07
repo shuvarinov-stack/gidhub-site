@@ -56,5 +56,5 @@ if(images[0])photo(images[0],W*.32,H*.18,W*.36,H*.22);
 text(f.heading,W/2,H*.43,Math.min(W,H)*.11,W-15);text(f.name,W/2,H*.57,Math.min(W,H)*.08,W-16);line(W*.29,H*.65,W*.71,H*.65);paragraphs(f.body,W/2,H*.72,Math.min(W,H)*.045,W-15,Math.min(W,H)*.068,3);
 }
 function toFile(canvas,id){return new Promise((ok,no)=>canvas.toBlob(b=>b&&b.size<=5*1024*1024?ok(new File([b],id+'.png',{type:'image/png'})):no(Error('Макет превышает 5 МБ. Уменьшите размер фото.')),'image/png'))}
-root.GIDStudio={config,variant,fields,render,toFile};
+root.GIDStudio={config,get,variant,fields,render,toFile};
 })(typeof window==='undefined'?globalThis:window);
