@@ -140,6 +140,20 @@ class Handler(BaseHTTPRequestHandler):
             self.log_error('Template preview failed: %s',type(exc).__name__)
             self.api(503,{'error':'Предпросмотр временно недоступен'})
         finally:PREVIEW_LOCK.release()
+    def order_preview(self):
+        try:
+            q=parse_qs(urlsplit(self.path).query)
+            oid=q.get('order',[''])[0];idx=q.get('item',[''])[0];side=q.get('side',['front'])[0]
+            if not re.fullmatch(r'[0-9a-f]{16}',oid) or not idx.isdigit() or side not in ('front','back'):raise ValueError()
+            with db() as c:row=c.execute('SELECT payload FROM orders WHERE id=%s',(oid,)).fetchone()
+            if not row:return self.send(404,'Заказ не найден')
+            t=row[0]['items'][int(idx)]['template']
+            if not PREVIEW_LOCK.acquire(blocking=False):return self.send(429,'Повторите запрос')
+            try:img=preview_png(t['id'],side,clean_template_fields(t))
+            finally:PREVIEW_LOCK.release()
+            self.send_response(200);self.send_header('Content-Type','image/png');self.send_header('Cache-Control','private, no-store');self.send_header('Content-Length',str(len(img)));self.end_headers();self.wfile.write(img)
+        except (ValueError,KeyError,IndexError,TypeError):return self.send(400,'Некорректный макет')
+        except Exception:return self.send(503,'Предпросмотр недоступен')
     def templates_admin(self):
         try:
             q=parse_qs(urlsplit(self.path).query);oid=q.get('order',[''])[0];draft=None
@@ -147,7 +161,14 @@ class Handler(BaseHTTPRequestHandler):
                 if not re.fullmatch(r'[0-9a-f]{16}',oid):return self.send(400,'Некорректный заказ')
                 with db() as c:row=c.execute('SELECT payload FROM orders WHERE id=%s',(oid,)).fetchone()
                 if not row:return self.send(404,'Заказ не найден')
-                draft=draft_from_notes(row[0].get('notes',''))
+                idx=q.get('item',[''])[0]
+                if idx:
+                    if not idx.isdigit():return self.send(400,'Некорректная позиция')
+                    lines=row[0].get('items',[])
+                    if int(idx)>=len(lines):return self.send(404,'Позиция не найдена')
+                    draft=lines[int(idx)].get('template')
+                else:
+                    draft=next((i['template'] for i in row[0].get('items',[]) if i.get('template')),None) or draft_from_notes(row[0].get('notes',''))
                 if not draft:return self.send(400,'В заказе нет шаблона визитки')
             page=admin_editor(draft)
             if not page:return self.send(503,'Закрытая коллекция не настроена')
@@ -184,7 +205,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get('Origin')!=ORIGIN:return self.api(403,{'error':'Forbidden'})
         try:
             n=int(self.headers.get('Content-Length','0'))
-            if not 0<n<20000:return self.api(400,{'error':'Invalid size'})
+            if not 0<n<100000:return self.api(400,{'error':'Invalid size'})
             p=json.loads(self.rfile.read(n));client=str(p['client']).strip();contact=str(p['contact']).strip();notes=str(p.get('notes',''))
             if not 1<=len(client)<=100 or not 3<=len(contact)<=150 or len(notes)>2000:raise ValueError()
             catalog=json.loads(base64.b64decode(github()['content']))
@@ -194,7 +215,15 @@ class Handler(BaseHTTPRequestHandler):
                 name=item['name'];qty=item['qty'];stock=item['stock'];design=item['design']
                 if type(qty)!=int or not 1<=qty<=10000 or stock not in ('Стандартная','Премиальная') or design not in ('Готовый макет','Индивидуальный (+500 ₽)'):raise ValueError()
                 amount=round(prices[name]*qty*(1.3 if stock=='Премиальная' else 1)+(500 if design!='Готовый макет' else 0))
-                lines.append({'name':name,'qty':qty,'stock':stock,'design':design,'sum':amount});total+=amount
+                line={'name':name,'qty':qty,'stock':stock,'design':design,'sum':amount}
+                t=item.get('template')
+                if t is not None:
+                    if not isinstance(t,dict) or 'визит' not in name.lower() or design!='Готовый макет':raise ValueError()
+                    tid=t.get('id','');title=t.get('title','')
+                    if not isinstance(tid,str) or not re.fullmatch(r'B(?:0[1-9]|[1-6][0-9]|7[0-3])',tid):raise ValueError()
+                    if not isinstance(title,str) or len(title)>100:raise ValueError()
+                    line['template']={'id':tid,'title':title,**clean_template_fields(t)}
+                lines.append(line);total+=amount
             oid=secrets.token_hex(8)
             with db() as c:
                 c.execute('INSERT INTO orders(id,payload) VALUES (%s,%s)',(oid,Jsonb({'client':client,'contact':contact,'notes':notes,'items':lines,'total':total})))
@@ -218,9 +247,17 @@ class Handler(BaseHTTPRequestHandler):
             if not rows:body+='<article><h2>Пока нет заказов</h2><p>Новые заявки из магазина появятся здесь.</p></article>'
             for oid,created,p,status in rows:
                 body+='<article data-status="'+escape(status)+'"><span class="tag">'+escape(status)+'</span><h2>'+escape(p['client'])+' · '+str(p['total'])+' ₽</h2><p>'+escape(p['contact'])+'</p><p class="muted">№ '+escape(oid)+' · '+escape(created.strftime('%d.%m.%Y %H:%M'))+' UTC</p><details><summary>Состав заказа и пожелания</summary><p>'+escape(p['notes'])+'</p>'
-                for item in p['items']:body+='<p>'+escape(item['name'])+' · '+str(item['qty'])+' шт. · '+escape(item['stock'])+' · '+escape(item['design'])+'</p>'
+                for ix,item in enumerate(p['items']):
+                    body+='<p>'+escape(item['name'])+' · '+str(item['qty'])+' шт. · '+escape(item['stock'])+' · '+escape(item['design'])+'</p>'
+                    t=item.get('template')
+                    if t:
+                        base='/admin/order-preview?order='+escape(oid)+'&amp;item='+str(ix)
+                        body+='<p><strong>'+escape(t['id']+' — '+t['title'])+'</strong></p><div style="display:flex;gap:10px;flex-wrap:wrap">'
+                        for side,label in [('front','Лицевая'),('back','Оборотная')]:
+                            body+='<div style="width:180px;max-width:100%"><img loading="lazy" width="180" height="100" style="max-width:100%;height:auto;border:1px solid #cbd5e1;border-radius:5px" alt="'+label+'" src="'+base+'&amp;side='+side+'"><small>'+label+'</small></div>'
+                        body+='</div><p><a href="/admin/templates?order='+escape(oid)+'&amp;item='+str(ix)+'">Открыть этот макет / печать</a></p>'
                 body+='</details><p><strong>'+('Оплачен' if p.get('paid') else 'Оплата не подтверждена')+'</strong></p><form method="post" action="/orders/payment"><input type="hidden" name="csrf" value="'+CSRF+'"><input type="hidden" name="id" value="'+escape(oid)+'"><input type="hidden" name="paid" value="'+('no' if p.get('paid') else 'yes')+'"><button>'+('Снять отметку оплаты' if p.get('paid') else 'Подтвердить оплату')+'</button></form>'
-                if draft_from_notes(p.get('notes','')):body+='<p><a href="/admin/templates?order='+escape(oid)+'">Открыть макет заказа / печать</a></p>'
+                if not any(i.get('template') for i in p['items']) and draft_from_notes(p.get('notes','')):body+='<p><a href="/admin/templates?order='+escape(oid)+'">Открыть макет заказа / печать</a></p>'
                 body+='<form method="post" action="/orders"><input type="hidden" name="csrf" value="'+CSRF+'"><input type="hidden" name="id" value="'+escape(oid)+'"><select name="status">'+''.join('<option'+(' selected' if x==status else '')+'>'+x+'</option>' for x in STATUSES)+'</select><button>Сохранить</button></form></article>'
             body+='<script>const q=document.getElementById("q"),f=document.getElementById("filter");function filter(){document.querySelectorAll("article[data-status]").forEach(a=>a.hidden=(!a.textContent.toLowerCase().includes(q.value.toLowerCase())||(f.value&&a.dataset.status!==f.value)))}q.oninput=f.onchange=filter;</script>'
             self.send(200,shell('Заказы GID',body))
@@ -232,7 +269,8 @@ class Handler(BaseHTTPRequestHandler):
         if urlsplit(self.path).path=='/api/template-preview':return self.image_preview()
         if not self.auth():return
         if urlsplit(self.path).path=='/admin/templates':return self.templates_admin()
-        if self.path in ('/','/orders'):return self.orders_page()
+        if urlsplit(self.path).path=='/admin/order-preview':return self.order_preview()
+        if urlsplit(self.path).path in ('/','/orders'):return self.orders_page()
         try:
             if not TOKEN:raise ValueError('Настройте GITHUB_TOKEN в Render')
             obj=github();data=json.loads(base64.b64decode(obj['content']))
