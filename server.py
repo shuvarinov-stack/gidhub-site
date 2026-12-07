@@ -118,6 +118,39 @@ def draft_from_notes(notes):
         if m:draft[key]=m.group(1).strip()
     return draft
 
+
+# Payment links are created by an authenticated administrator after agreeing the total.
+YK_SHOP=os.environ.get('YOOKASSA_SHOP_ID','').strip()
+YK_KEY=os.environ.get('YOOKASSA_SECRET_KEY','').strip()
+YK_ENABLED=os.environ.get('YOOKASSA_ENABLED','')=='1' and bool(YK_SHOP and YK_KEY)
+PAY_BASE='https://gid-print-admin.onrender.com'
+def yk_request(path,data=None,idem=None):
+    if not YK_ENABLED:raise RuntimeError('ЮKassa не подключена')
+    headers={'Authorization':'Basic '+base64.b64encode((YK_SHOP+':'+YK_KEY).encode()).decode(),'Content-Type':'application/json'}
+    if idem:headers['Idempotence-Key']=idem
+    req=urllib.request.Request('https://api.yookassa.ru/v3/payments'+path,data=None if data is None else json.dumps(data,ensure_ascii=False).encode(),headers=headers)
+    with urllib.request.urlopen(req,timeout=15) as resp:return json.load(resp)
+def pay_amount(p):
+    from decimal import Decimal
+    return format(Decimal(str(p['total'])).quantize(Decimal('0.01')),'f')
+def validate_yk(obj,oid,p):
+    from decimal import Decimal
+    return (obj.get('metadata',{}).get('order_id')==oid and obj.get('amount',{}).get('currency')=='RUB' and Decimal(obj['amount']['value'])==Decimal(pay_amount(p)) and obj.get('test') is False)
+def sync_yk(c,oid,p):
+    pay=p.get('online_payment',{})
+    if not pay.get('id'):return p
+    obj=yk_request('/'+pay['id'])
+    if obj.get('id')!=pay['id'] or not validate_yk(obj,oid,p):raise ValueError('Payment mismatch')
+    pay['status']=obj['status']
+    if obj['status']=='succeeded' and obj.get('paid') is True:
+        p['paid']=True
+        p['payment_source']='yookassa'
+    p['online_payment']=pay
+    c.execute('UPDATE orders SET payload=%s WHERE id=%s',(Jsonb(p),oid))
+    return p
+def pay_page(title,body):
+    return '<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>'+title+'</title><style>body{background:#f6f3ed;color:#242521;font:16px/1.5 system-ui;margin:0;padding:24px}main{max-width:480px;margin:30px auto;background:white;padding:24px;border-radius:16px}a,button{display:block;background:#242521;color:white;padding:14px;text-align:center;border:0;border-radius:9px;text-decoration:none;font:inherit;margin:12px 0;width:100%;box-sizing:border-box}small{color:#555}</style><main><b>GID PRINT STUDIO</b><h1>'+title+'</h1>'+body+'</main></html>'
+
 class Handler(BaseHTTPRequestHandler):
 
     def image_preview(self,post=False):
@@ -174,6 +207,85 @@ class Handler(BaseHTTPRequestHandler):
             if not page:return self.send(503,'Закрытая коллекция не настроена')
             return self.send(200,page)
         except Exception:return self.send(503,'Не удалось открыть редактор')
+
+    def online_payment_admin(self):
+        try:
+            n=int(self.headers.get('Content-Length','0'))
+            if not 0<n<4000:raise ValueError()
+            f=parse_qs(self.rfile.read(n).decode())
+            if not hmac.compare_digest(f.get('csrf',[''])[0],CSRF):return self.send(403,'Forbidden')
+            oid=f.get('id',[''])[0];action=f.get('action',[''])[0]
+            if not re.fullmatch(r'[0-9a-f]{16}',oid) or action not in ('issue','sync'):raise ValueError()
+            if not YK_ENABLED:return self.send(503,pay_page('Оплата не подключена','<p>Настройте ЮKassa в Render.</p><a href="/orders">К заказам</a>'))
+            with db() as c:
+                row=c.execute('SELECT payload,status FROM orders WHERE id=%s FOR UPDATE',(oid,)).fetchone()
+                if not row:return self.send(404,'Заказ не найден')
+                p,status=row
+                if action=='sync':
+                    sync_yk(c,oid,p)
+                else:
+                    if status!='Подтверждён' or p.get('paid') or p['total']<=0:return self.send(400,pay_page('Нельзя выставить счёт','<p>Сначала подтвердите заказ. Он должен быть неоплаченным.</p><a href="/orders">К заказам</a>'))
+                    pay=p.get('online_payment',{})
+                    if not pay.get('token'):
+                        p['online_payment']={'token':secrets.token_urlsafe(32),'idem':secrets.token_hex(24),'status':'ready'}
+                        c.execute('UPDATE orders SET payload=%s WHERE id=%s',(Jsonb(p),oid))
+            self.send_response(303);self.send_header('Location','/orders');self.end_headers()
+        except Exception:return self.send(503,pay_page('Не удалось обработать платёж','<p>Проверьте настройки ЮKassa и повторите проверку статуса.</p><a href="/orders">К заказам</a>'))
+    def customer_payment(self,start=False):
+        try:
+            q=parse_qs(urlsplit(self.path).query);oid=q.get('order',[''])[0];token=q.get('token',[''])[0]
+            if not re.fullmatch(r'[0-9a-f]{16}',oid) or not re.fullmatch(r'[A-Za-z0-9_-]{43}',token):return self.send(404,'Ссылка недействительна')
+            url='/pay?order='+oid+'&token='+token
+            with db() as c:
+                row=c.execute('SELECT payload,status FROM orders WHERE id=%s FOR UPDATE',(oid,)).fetchone()
+                if not row:return self.send(404,'Ссылка недействительна')
+                p,status=row;pay=p.get('online_payment',{})
+                if not hmac.compare_digest(pay.get('token',''),token):return self.send(404,'Ссылка недействительна')
+                if pay.get('id') and YK_ENABLED:p=sync_yk(c,oid,p);pay=p['online_payment']
+                if p.get('paid'):return self.send(200,pay_page('Заказ оплачен','<p>Оплата заказа № '+oid+' подтверждена.</p><p>Типография свяжется с вами по готовности.</p>'))
+                if status=='Отменён' or not YK_ENABLED or status!='Подтверждён':return self.send(200,pay_page('Оплата недоступна','<p>Свяжитесь с типографией для уточнения заказа.</p>'))
+                if start:
+                    if pay.get('status')=='canceled':
+                        return self.send(409,pay_page('Платёж отменён','<p>Свяжитесь с типографией для выставления нового счёта.</p>'))
+                    if not pay.get('id'):
+                        obj=yk_request('',{'amount':{'value':pay_amount(p),'currency':'RUB'},'capture':True,'confirmation':{'type':'redirect','return_url':PAY_BASE+url},'description':'GID PRINT STUDIO. Заказ '+oid,'metadata':{'order_id':oid}},pay['idem'])
+                        if not validate_yk(obj,oid,p):raise ValueError('Payment mismatch')
+                        pay.update({'id':obj['id'],'status':obj['status'],'confirmation_url':obj.get('confirmation',{}).get('confirmation_url','')})
+                        p['online_payment']=pay
+                        c.execute('UPDATE orders SET payload=%s WHERE id=%s',(Jsonb(p),oid))
+                    dest=pay.get('confirmation_url','')
+                    u=urlsplit(dest)
+                    if u.scheme!='https' or not u.hostname or not (u.hostname=='yoomoney.ru' or u.hostname.endswith('.yoomoney.ru') or u.hostname=='yookassa.ru' or u.hostname.endswith('.yookassa.ru')):raise ValueError('Invalid confirmation URL')
+                    c.commit()
+                    self.send_response(303);self.send_header('Location',dest);self.send_header('Cache-Control','no-store');self.send_header('Referrer-Policy','no-referrer');self.end_headers();return
+                body='<p>Заказ № '+oid+'</p><p>Согласованная сумма: <strong>'+escape(pay_amount(p))+' ₽</strong></p>'
+                if pay.get('status')=='canceled':body+='<p>Платёж отменён. Свяжитесь с типографией.</p>'
+                else:body+='<form method="post" action="'+escape(url)+'"><button>Оплатить через ЮKassa</button></form><a href="'+escape(url)+'">Проверить оплату</a><small>Доступные способы оплаты показаны на защищённой странице ЮKassa.</small>'
+                return self.send(200,pay_page('Оплата заказа',body))
+        except Exception:return self.send(503,pay_page('Оплата временно недоступна','<p>Не оплачивайте заказ повторно, пока не проверите статус. Свяжитесь с типографией.</p>'))
+    def yk_webhook(self):
+        if not YK_ENABLED:return self.send(503,'Disabled','text/plain')
+        try:
+            n=int(self.headers.get('Content-Length','0'))
+            if not 0<n<=20000:raise ValueError()
+            event=json.loads(self.rfile.read(n))
+            if event.get('event') not in ('payment.succeeded','payment.canceled'):return self.send(200,'ok','text/plain')
+            pid=event.get('object',{}).get('id','')
+            if not re.fullmatch(r'[a-zA-Z0-9-]{20,64}',pid):raise ValueError()
+            # Never trust webhook data: fetch the payment from authenticated YooKassa API.
+            obj=yk_request('/'+pid);oid=obj.get('metadata',{}).get('order_id','')
+            if not re.fullmatch(r'[0-9a-f]{16}',oid):raise ValueError()
+            with db() as c:
+                row=c.execute('SELECT payload FROM orders WHERE id=%s FOR UPDATE',(oid,)).fetchone()
+                if not row:return self.send(200,'ok','text/plain')
+                p=row[0];pay=p.get('online_payment',{})
+                if pay.get('id')!=pid or not validate_yk(obj,oid,p):return self.send(400,'Payment mismatch','text/plain')
+                pay['status']=obj['status']
+                if obj['status']=='succeeded' and obj.get('paid') is True:p['paid']=True;p['payment_source']='yookassa'
+                p['online_payment']=pay;c.execute('UPDATE orders SET payload=%s WHERE id=%s',(Jsonb(p),oid))
+            return self.send(200,'ok','text/plain')
+        except Exception:return self.send(503,'Retry','text/plain')
+
     def payment(self):
         try:
             n=int(self.headers.get('Content-Length','0'))
@@ -183,6 +295,9 @@ class Handler(BaseHTTPRequestHandler):
             oid=f['id'][0]
             if not re.fullmatch(r'[0-9a-f]{16}',oid):raise ValueError()
             with db() as c:
+                row=c.execute('SELECT payload FROM orders WHERE id=%s FOR UPDATE',(oid,)).fetchone()
+                if not row:return self.send(404,'Заказ не найден')
+                if row[0].get('online_payment',{}).get('id'):return self.send(409,'Проверяйте онлайн-оплату через ЮKassa')
                 c.execute("UPDATE orders SET payload=jsonb_set(payload,'{paid}',%s::jsonb,true) WHERE id=%s",(json.dumps(f['paid'][0]=='yes'),oid))
             self.send_response(303);self.send_header('Location','/orders');self.end_headers()
         except Exception:return self.send(400,'Не удалось сохранить оплату')
@@ -257,6 +372,14 @@ class Handler(BaseHTTPRequestHandler):
                             body+='<div style="width:180px;max-width:100%"><img loading="lazy" width="180" height="100" style="max-width:100%;height:auto;border:1px solid #cbd5e1;border-radius:5px" alt="'+label+'" src="'+base+'&amp;side='+side+'"><small>'+label+'</small></div>'
                         body+='</div><p><a href="/admin/templates?order='+escape(oid)+'&amp;item='+str(ix)+'">Открыть этот макет / печать</a></p>'
                 body+='</details><p><strong>'+('Оплачен' if p.get('paid') else 'Оплата не подтверждена')+'</strong></p><form method="post" action="/orders/payment"><input type="hidden" name="csrf" value="'+CSRF+'"><input type="hidden" name="id" value="'+escape(oid)+'"><input type="hidden" name="paid" value="'+('no' if p.get('paid') else 'yes')+'"><button>'+('Снять отметку оплаты' if p.get('paid') else 'Подтвердить оплату')+'</button></form>'
+                pay=p.get('online_payment',{})
+                if pay.get('token'):
+                    link=PAY_BASE+'/pay?order='+oid+'&token='+pay['token']
+                    body+='<p><strong>Онлайн-оплата: '+escape(str(pay.get('status','ready')))+ '</strong></p><p><a href="'+escape(link)+'">Ссылка для покупателя</a></p><input readonly aria-label="Ссылка для оплаты" value="'+escape(link)+'" style="width:100%;box-sizing:border-box">'
+                if YK_ENABLED and (pay.get('id') or (status=='Подтверждён' and not p.get('paid') and not pay.get('token'))):
+                    action='sync' if pay.get('id') else 'issue'
+                    body+='<form method="post" action="/orders/online-payment"><input type="hidden" name="csrf" value="'+CSRF+'"><input type="hidden" name="id" value="'+escape(oid)+'"><input type="hidden" name="action" value="'+action+'"><button>'+('Проверить онлайн-оплату' if action=='sync' else 'Создать ссылку на оплату')+'</button></form>'
+                if not YK_ENABLED:body+='<p class="muted">ЮKassa: ожидает подключения. Ручная оплата доступна.</p>'
                 if not any(i.get('template') for i in p['items']) and draft_from_notes(p.get('notes','')):body+='<p><a href="/admin/templates?order='+escape(oid)+'">Открыть макет заказа / печать</a></p>'
                 body+='<form method="post" action="/orders"><input type="hidden" name="csrf" value="'+CSRF+'"><input type="hidden" name="id" value="'+escape(oid)+'"><select name="status">'+''.join('<option'+(' selected' if x==status else '')+'>'+x+'</option>' for x in STATUSES)+'</select><button>Сохранить</button></form></article>'
             body+='<script>const q=document.getElementById("q"),f=document.getElementById("filter");function filter(){document.querySelectorAll("article[data-status]").forEach(a=>a.hidden=(!a.textContent.toLowerCase().includes(q.value.toLowerCase())||(f.value&&a.dataset.status!==f.value)))}q.oninput=f.onchange=filter;</script>'
@@ -267,6 +390,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path=='/health':return self.send(200,'ok','text/plain')
         if urlsplit(self.path).path=='/api/template-preview':return self.image_preview()
+        if urlsplit(self.path).path=='/pay':return self.customer_payment()
         if not self.auth():return
         if urlsplit(self.path).path=='/admin/templates':return self.templates_admin()
         if urlsplit(self.path).path=='/admin/order-preview':return self.order_preview()
@@ -279,7 +403,10 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path=='/api/orders':return self.order()
         if self.path=='/api/template-preview':return self.image_preview(True)
+        if urlsplit(self.path).path=='/pay':return self.customer_payment(True)
+        if self.path=='/api/yookassa/webhook':return self.yk_webhook()
         if not self.auth():return
+        if self.path=='/orders/online-payment':return self.online_payment_admin()
         if self.path=='/orders/payment':return self.payment()
         if self.path=='/orders':
             try:
