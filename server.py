@@ -82,6 +82,24 @@ def clean_template_fields(value):
         bg=value.get('logoBg','light')
         if bg not in ('light','dark'):raise ValueError('Некорректный фон логотипа')
         d['logoBg']=bg
+    for side in ('front','back'):
+        key=side+'Image'
+        if key not in value:continue
+        image=value[key]
+        if not isinstance(image,str) or len(image)>524288 or not image.startswith('data:image/png;base64,'):raise ValueError('Некорректное изображение стороны')
+        try:
+            raw=base64.b64decode(image.split(',',1)[1],validate=True)
+        except Exception:
+            raise ValueError('Некорректное изображение')
+        if len(raw)<33 or raw[:8]!=b'\x89PNG\r\n\x1a\n' or raw[12:16]!=b'IHDR':raise ValueError('Некорректный PNG')
+        w,h=int.from_bytes(raw[16:20],'big'),int.from_bytes(raw[20:24],'big')
+        if not (1<=w<=1200 and 1<=h<=1200):raise ValueError('Некорректный размер изображения')
+        kind=value.get(side+'Kind','design')
+        bg=value.get(side+'Bg','light')
+        if kind not in ('design','logo') or bg not in ('light','dark'):raise ValueError('Некорректный режим')
+        d[key]='data:image/png;base64,'+base64.b64encode(raw).decode('ascii')
+        d[side+'Kind']=kind
+        d[side+'Bg']=bg
     return d
 
 GENERATOR_JS=os.environ.get('GID_GENERATOR_JS','')
@@ -105,16 +123,37 @@ def logo_back_svg(tid,fields):
             +f'<image x="10" y="7" width="70" height="30" preserveAspectRatio="xMidYMid meet" xlink:href="{logo}"/>'
             +f'<text x="45" y="42" font-family="DejaVu Sans,sans-serif" font-size="{fs}" fill="{fg}" text-anchor="middle">{company}</text></svg>')
 
+def uploaded_side_svg(tid,side,fields):
+    image=fields[side+'Image']
+    if fields.get(side+'Kind')=='logo' and side=='back':
+        return logo_back_svg(tid,{**fields,'logo':image,'logoBg':fields.get(side+'Bg','light')})
+    dark=fields.get(side+'Bg')=='dark'
+    bg,fg=('#242521','#f5eee1') if dark else ('#ffffff','#242521')
+    head='<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="90mm" height="50mm" viewBox="0 0 90 50">'
+    base=head+f'<rect width="90" height="50" fill="{bg}"/>'
+    if fields.get(side+'Kind')!='logo':
+        return base+f'<image x="0" y="0" width="90" height="50" preserveAspectRatio="xMidYMid meet" xlink:href="{image}"/></svg>'
+    accents=['#ad9365','#a58c70','#428ac7','#cc668c','#60936e','#9b79bc','#3564a4','#b87950']
+    accent=fields.get('accent',accents[int(tid.split('-')[1])-1])
+    base+=f'<rect x="3" y="3" width="84" height="44" rx="1" fill="none" stroke="{accent}" stroke-width=".4"/><image x="6" y="7" width="26" height="36" preserveAspectRatio="xMidYMid meet" xlink:href="{image}"/><path d="M35 7V43" stroke="{accent}" stroke-width=".4"/>'
+    rows=[(fields.get(k,''),size) for k,size in [('company',4),('person',3.5),('role',3),('phone',3),('site',3),('address',2.8)] if fields.get(k)]
+    for j,(value,size) in enumerate(rows):
+        fs=min(size,80/max(1,len(value)))
+        y=25-(len(rows)-1)*3.1+j*6.2
+        base+=f'<text x="39" y="{y}" font-family="DejaVu Sans,sans-serif" font-size="{fs}" fill="{fg}">{escape(value)}</text>'
+    return base+'</svg>'
+
 def template_svg(tid,side,fields):
     if generator_id(tid):
         if side not in ('front','back'):raise ValueError('Неизвестная сторона')
+        if fields.get(side+'Image'):return uploaded_side_svg(tid,side,fields)
         if side=='back' and fields.get('logo'):return logo_back_svg(tid,fields)
         if not GENERATOR_JS or quickjs is None:raise RuntimeError('Generator unavailable')
         ctx=quickjs.Context()
         ctx.set_memory_limit(16*1024*1024)
         ctx.set_time_limit(1)
         ctx.eval(GENERATOR_JS)
-        return ctx.eval('generateCard('+json.dumps(tid)+','+json.dumps({k:v for k,v in fields.items() if k not in ('logo','logoBg')},ensure_ascii=True)+','+('true' if side=='back' else 'false')+')')
+        return ctx.eval('generateCard('+json.dumps(tid)+','+json.dumps({k:v for k,v in fields.items() if k in ('company','person','role','phone','site','address','accent')},ensure_ascii=True)+','+('true' if side=='back' else 'false')+')')
     if not re.fullmatch(r'B(?:0[1-9]|[1-6][0-9]|7[0-3])',tid) or side not in ('front','back'):raise ValueError('Неизвестный шаблон')
     if not PRIVATE_CORE or quickjs is None:raise RuntimeError('Preview unavailable')
     ctx=quickjs.Context()
@@ -203,7 +242,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if post:
                 n=int(self.headers.get('Content-Length','0'))
-                if not 0<n<=270000:raise ValueError('Invalid size')
+                if not 0<n<=1400000:raise ValueError('Invalid size')
                 p=json.loads(self.rfile.read(n));tid=p['id'];side=p['side'];fields=clean_template_fields(p.get('fields',{}))
                 img=preview_png(tid,side,fields)
             else:
@@ -383,7 +422,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get('Origin')!=ORIGIN:return self.api(403,{'error':'Forbidden'})
         try:
             n=int(self.headers.get('Content-Length','0'))
-            if not 0<n<=14*1024*1024:return self.api(413,{'error':'Файлы слишком большие'})
+            if not 0<n<=16*1024*1024:return self.api(413,{'error':'Файлы слишком большие'})
             p=json.loads(self.rfile.read(n));client=str(p['client']).strip();contact=str(p['contact']).strip();notes=str(p.get('notes',''))
             if not 1<=len(client)<=100 or not 3<=len(contact)<=150 or len(notes)>2000:raise ValueError()
             catalog=json.loads(base64.b64decode(github()['content']))
@@ -402,7 +441,9 @@ class Handler(BaseHTTPRequestHandler):
                     if design!=('Индивидуальный (+500 ₽)' if generator_id(tid) else 'Готовый макет'):raise ValueError()
                     if generator_id(tid):title='GID Design Generator — '+tid
                     if not isinstance(title,str) or len(title)>100:raise ValueError()
-                    line['template']={'id':tid,'title':title,**clean_template_fields(t)}
+                    cleaned=clean_template_fields(t)
+                    if not generator_id(tid) and any(k in cleaned for k in ('logo','frontImage','backImage')):raise ValueError()
+                    line['template']={'id':tid,'title':title,**cleaned}
                 files=item.get('files',[])
                 if not isinstance(files,list) or len(files)>2 or (files and (t is not None or design!='Готовый макет')):raise ValueError()
                 if files:
