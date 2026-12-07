@@ -479,6 +479,23 @@ class Handler(BaseHTTPRequestHandler):
             self.api(201,{'id':oid,'total':total,'notified':notified})
         except (ValueError,KeyError,TypeError):self.api(400,{'error':'Проверьте данные заказа'})
         except Exception:self.api(503,{'error':'Приём заказов временно недоступен'})
+    def delete_order(self):
+        try:
+            n=int(self.headers.get('Content-Length','0'))
+            if not 0<n<4000:raise ValueError()
+            f=parse_qs(self.rfile.read(n).decode())
+            if not hmac.compare_digest(f.get('csrf',[''])[0],CSRF):return self.send(403,'Обновите страницу заказов и повторите действие.')
+            oid=f.get('id',[''])[0]
+            if not re.fullmatch(r'[0-9a-f]{16}',oid) or f.get('confirm',[''])[0]!='yes':raise ValueError()
+            result='deleted'
+            with db() as c:
+                row=c.execute('SELECT payload FROM orders WHERE id=%s FOR UPDATE',(oid,)).fetchone()
+                if not row:result='missing'
+                elif row[0].get('paid') or row[0].get('payment_source') or row[0].get('online_payment'):result='protected'
+                else:c.execute('DELETE FROM orders WHERE id=%s',(oid,))
+            self.send_response(303);self.send_header('Location','/orders?result='+result);self.end_headers()
+        except (ValueError,TypeError):return self.send(400,'Некорректный запрос удаления')
+        except Exception:return self.send(503,shell('Удаление заказа','<h1>Не удалось удалить заказ</h1><p>Попробуйте снова.</p><a href="/orders">К заказам</a>'))
     def orders_page(self):
         try:
             with db() as c:rows=c.execute('SELECT id,created,payload,status FROM orders ORDER BY created DESC LIMIT 200').fetchall()
@@ -487,6 +504,9 @@ class Handler(BaseHTTPRequestHandler):
             new=sum(x[3]=='Новый' for x in rows)
             total=sum(x[2]['total'] for x in rows if x[3]!='Отменён')
             body='<h1>Заказы покупателей</h1><p class="muted">Последние 200 заказов</p><div class="metrics"><div class="metric">Новые<b>'+str(new)+'</b></div><div class="metric">В работе<b>'+str(active)+'</b></div><div class="metric">Сумма заявок<b>'+str(total)+' ₽</b></div></div><div class="toolbar"><input id="q" placeholder="Поиск по имени, телефону, номеру"><select id="filter"><option value="">Все статусы</option>'+''.join('<option>'+x+'</option>' for x in STATUSES)+'</select></div>'
+            result=parse_qs(urlsplit(self.path).query).get('result',[''])[0]
+            notices={'deleted':'Заказ и прикреплённые файлы удалены.','missing':'Заказ уже отсутствует.','protected':'Заказ с оплатой или выставленной ссылкой нельзя удалить. Сохраните его для учёта.'}
+            if result in notices:body+='<p role="status" style="padding:12px;border:1px solid #cbd5e1;border-radius:8px;background:white">'+escape(notices[result])+'</p>'
             if not rows:body+='<article><h2>Пока нет заказов</h2><p>Новые заявки из магазина появятся здесь.</p></article>'
             for oid,created,p,status in rows:
                 body+='<article data-status="'+escape(status)+'"><span class="tag">'+escape(status)+'</span><h2>'+escape(p['client'])+' · '+str(p['total'])+' ₽</h2><p>'+escape(p['contact'])+'</p><p class="muted">№ '+escape(oid)+' · '+escape(created.strftime('%d.%m.%Y %H:%M'))+' UTC</p><details><summary>Состав заказа и пожелания</summary><p>'+escape(p['notes'])+'</p>'
@@ -511,7 +531,12 @@ class Handler(BaseHTTPRequestHandler):
                     body+='<form method="post" action="/orders/online-payment"><input type="hidden" name="csrf" value="'+CSRF+'"><input type="hidden" name="id" value="'+escape(oid)+'"><input type="hidden" name="action" value="'+action+'"><button>'+('Проверить онлайн-оплату' if action=='sync' else 'Создать ссылку на оплату')+'</button></form>'
                 if not YK_ENABLED:body+='<p class="muted">ЮKassa: ожидает подключения. Ручная оплата доступна.</p>'
                 if not any(i.get('template') for i in p['items']) and draft_from_notes(p.get('notes','')):body+='<p><a href="/admin/templates?order='+escape(oid)+'">Открыть макет заказа / печать</a></p>'
-                body+='<form method="post" action="/orders"><input type="hidden" name="csrf" value="'+CSRF+'"><input type="hidden" name="id" value="'+escape(oid)+'"><select name="status">'+''.join('<option'+(' selected' if x==status else '')+'>'+x+'</option>' for x in STATUSES)+'</select><button>Сохранить</button></form></article>'
+                body+='<form method="post" action="/orders"><input type="hidden" name="csrf" value="'+CSRF+'"><input type="hidden" name="id" value="'+escape(oid)+'"><select name="status">'+''.join('<option'+(' selected' if x==status else '')+'>'+x+'</option>' for x in STATUSES)+'</select><button>Сохранить</button></form>'
+                if p.get('paid') or p.get('payment_source') or p.get('online_payment'):
+                    body+='<p class="muted">Удаление недоступно: заказ связан с оплатой.</p>'
+                else:
+                    body+='<details style="margin-top:12px"><summary style="color:#a12626">Удалить заказ</summary><p>Заказ, макеты и прикреплённые файлы будут удалены без возможности восстановления.</p><form method="post" action="/orders/delete" onsubmit="return confirm(\'Удалить заказ и все его файлы безвозвратно?\')"><input type="hidden" name="csrf" value="'+CSRF+'"><input type="hidden" name="id" value="'+escape(oid)+'"><input type="hidden" name="confirm" value="yes"><button style="background:#a12626;color:white" type="submit">Удалить навсегда</button></form></details>'
+                body+='</article>'
             body+='<script>const q=document.getElementById("q"),f=document.getElementById("filter");function filter(){document.querySelectorAll("article[data-status]").forEach(a=>a.hidden=(!a.textContent.toLowerCase().includes(q.value.toLowerCase())||(f.value&&a.dataset.status!==f.value)))}q.oninput=f.onchange=filter;</script>'
             self.send(200,shell('Заказы GID',body))
         except Exception:self.send(503,shell('Заказы GID','<h1>База заказов недоступна</h1><p>Проверьте DATABASE_URL в Render и попробуйте обновить страницу.</p><a href="/catalog">Перейти к товарам</a>'))
@@ -537,6 +562,7 @@ class Handler(BaseHTTPRequestHandler):
         if urlsplit(self.path).path=='/pay':return self.customer_payment(True)
         if self.path=='/api/yookassa/webhook':return self.yk_webhook()
         if not self.auth():return
+        if self.path=='/orders/delete':return self.delete_order()
         if self.path=='/orders/online-payment':return self.online_payment_admin()
         if self.path=='/orders/payment':return self.payment()
         if self.path=='/orders':
