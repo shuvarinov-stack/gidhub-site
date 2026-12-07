@@ -1,3 +1,4 @@
+import hashlib
 import os,json,hmac,base64,urllib.request,urllib.error,secrets
 try:
     import psycopg
@@ -492,10 +493,24 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(401);self.send_header('WWW-Authenticate','Basic realm="GID Admin"');self.end_headers();return False
         return True
     def do_OPTIONS(self):
-        if self.path not in ('/api/orders','/api/template-preview') or self.headers.get('Origin')!=ORIGIN:return self.send(403,'Forbidden')
+        if self.path not in ('/api/orders','/api/template-preview','/api/order-status') or self.headers.get('Origin')!=ORIGIN:return self.send(403,'Forbidden')
         self.send_response(204);self.send_header('Access-Control-Allow-Origin',ORIGIN);self.send_header('Access-Control-Allow-Methods','POST, OPTIONS');self.send_header('Access-Control-Allow-Headers','Content-Type');self.end_headers()
     def api(self,status,data):
         self.send_response(status);self.send_header('Content-Type','application/json');self.send_header('Access-Control-Allow-Origin',ORIGIN);self.send_header('Cache-Control','no-store');self.end_headers();self.wfile.write(json.dumps(data,ensure_ascii=False).encode())
+    def order_status(self):
+        if self.headers.get('Origin')!=ORIGIN:return self.api(403,{'error':'Forbidden'})
+        try:
+            n=int(self.headers.get('Content-Length','0'))
+            if not 0<n<=1000:raise ValueError()
+            p=json.loads(self.rfile.read(n));oid=p.get('id','');token=p.get('tracking','')
+            if not isinstance(oid,str) or not re.fullmatch(r'[0-9a-f]{16}',oid) or not isinstance(token,str) or not re.fullmatch(r'[0-9a-f]{48}',token):raise ValueError()
+            with db() as c:
+                row=c.execute('SELECT status,payload FROM orders WHERE id=%s',(oid,)).fetchone()
+            if not row or not hmac.compare_digest(str(row[1].get('tracking_hash','')),hashlib.sha256(token.encode()).hexdigest()):
+                return self.api(404,{'error':'Заказ не найден'})
+            return self.api(200,{'id':oid,'status':row[0],'total':row[1]['total']})
+        except (ValueError,TypeError,KeyError,AttributeError):return self.api(400,{'error':'Некорректный код заказа'})
+        except Exception:return self.api(503,{'error':'Статус временно недоступен'})
     def order(self):
         if self.headers.get('Origin')!=ORIGIN:return self.api(403,{'error':'Forbidden'})
         try:
@@ -509,7 +524,8 @@ class Handler(BaseHTTPRequestHandler):
             for item in p['items']:
                 name=item['name'];qty=item['qty'];stock=item['stock'];design=item['design']
                 if type(qty)!=int or not 1<=qty<=10000 or stock not in ('Стандартная','Премиальная') or design not in ('Готовый макет','Индивидуальный (+500 ₽)'):raise ValueError()
-                amount=round(prices[name]*qty*(1.3 if stock=='Премиальная' else 1)+(500 if design!='Готовый макет' else 0))
+                discount=85 if qty>=100 else 90 if qty>=50 else 95 if qty>=10 else 100
+                amount=(prices[name]*qty*(130 if stock=='Премиальная' else 100)*discount+5000)//10000+(500 if design!='Готовый макет' else 0)
                 line={'name':name,'qty':qty,'stock':stock,'design':design,'sum':amount}
                 t=item.get('template')
                 if t is not None:
@@ -545,9 +561,9 @@ class Handler(BaseHTTPRequestHandler):
                         line['files'].append({'name':fn,'size':len(raw),**({'side':side} if side else {})})
                         uploads.append((len(lines),fi,fn,raw))
                 lines.append(line);total+=amount
-            oid=secrets.token_hex(8)
+            oid=secrets.token_hex(8);tracking=secrets.token_hex(24)
             with db() as c:
-                c.execute('INSERT INTO orders(id,payload) VALUES (%s,%s)',(oid,Jsonb({'client':client,'contact':contact,'notes':notes,'items':lines,'total':total})))
+                c.execute('INSERT INTO orders(id,payload) VALUES (%s,%s)',(oid,Jsonb({'client':client,'contact':contact,'notes':notes,'items':lines,'total':total,'tracking_hash':hashlib.sha256(tracking.encode()).hexdigest()})))
                 if uploads:
                     c.execute('CREATE TABLE IF NOT EXISTS order_files (order_id text REFERENCES orders(id) ON DELETE CASCADE, line_no integer, file_no integer, filename text NOT NULL, content bytea NOT NULL, PRIMARY KEY(order_id,line_no,file_no))')
                     for li,fi,fn,raw in uploads:
@@ -558,7 +574,7 @@ class Handler(BaseHTTPRequestHandler):
                     req=urllib.request.Request('https://api.telegram.org/bot'+BOT+'/sendMessage',data=json.dumps({'chat_id':CHAT,'text':'Новый заказ GID №'+oid+' — '+str(total)+' ₽. Откройте админ-панель: https://gid-print-admin.onrender.com/orders'}).encode(),headers={'Content-Type':'application/json'})
                     with urllib.request.urlopen(req,timeout=8) as resp:notified=json.load(resp).get('ok',False)
                 except Exception:pass
-            self.api(201,{'id':oid,'total':total,'notified':notified})
+            self.api(201,{'id':oid,'total':total,'notified':notified,'tracking':tracking})
         except (ValueError,KeyError,TypeError):self.api(400,{'error':'Проверьте данные заказа'})
         except Exception:self.api(503,{'error':'Приём заказов временно недоступен'})
     def delete_order(self):
@@ -645,6 +661,7 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:self.send(503,escape(str(e)))
     def do_POST(self):
         if self.path=='/api/orders':return self.order()
+        if self.path=='/api/order-status':return self.order_status()
         if self.path=='/api/template-preview':return self.image_preview(True)
         if urlsplit(self.path).path=='/pay':return self.customer_payment(True)
         if self.path=='/api/yookassa/webhook':return self.yk_webhook()
