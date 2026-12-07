@@ -68,6 +68,20 @@ def clean_template_fields(value):
     if 'accent' in value:
         if not isinstance(value['accent'],str) or not re.fullmatch(r'#[0-9a-fA-F]{6}',value['accent']):raise ValueError('Некорректный цвет')
         d['accent']=value['accent']
+    if 'logo' in value:
+        logo=value['logo']
+        if not isinstance(logo,str) or not logo.startswith('data:image/png;base64,') or len(logo)>262144:raise ValueError('Некорректный логотип')
+        try:
+            raw=base64.b64decode(logo.split(',',1)[1],validate=True)
+        except Exception:
+            raise ValueError('Некорректный логотип')
+        if len(raw)<33 or raw[:8]!=b'\x89PNG\r\n\x1a\n' or raw[12:16]!=b'IHDR':raise ValueError('Некорректный PNG')
+        w,h=int.from_bytes(raw[16:20],'big'),int.from_bytes(raw[20:24],'big')
+        if not (1<=w<=1200 and 1<=h<=1200):raise ValueError('Некорректный размер логотипа')
+        d['logo']='data:image/png;base64,'+base64.b64encode(raw).decode('ascii')
+        bg=value.get('logoBg','light')
+        if bg not in ('light','dark'):raise ValueError('Некорректный фон логотипа')
+        d['logoBg']=bg
     return d
 
 GENERATOR_JS=os.environ.get('GID_GENERATOR_JS','')
@@ -77,15 +91,30 @@ def generator_id(tid):
 def valid_template_id(tid):
     return isinstance(tid,str) and (generator_id(tid) or bool(re.fullmatch(r'B(?:0[1-9]|[1-6][0-9]|7[0-3])',tid)))
 
+def logo_back_svg(tid,fields):
+    palette=int(tid.split('-')[1])
+    accents=['#ad9365','#a58c70','#428ac7','#cc668c','#60936e','#9b79bc','#3564a4','#b87950']
+    accent=fields.get('accent',accents[palette-1])
+    dark=fields.get('logoBg')=='dark'
+    bg,fg=('#242521','#f5eee1') if dark else ('#ffffff','#242521')
+    company=escape(fields.get('company',''))
+    logo=fields['logo']
+    fs=min(3.5,96/max(1,len(fields.get('company',''))))
+    return ('<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="90mm" height="50mm" viewBox="0 0 90 50">'
+            +f'<rect width="90" height="50" fill="{bg}"/><rect x="2.8" y="2.8" width="84.4" height="44.4" rx="1" fill="none" stroke="{accent}" stroke-width=".45"/>'
+            +f'<image x="10" y="7" width="70" height="30" preserveAspectRatio="xMidYMid meet" xlink:href="{logo}"/>'
+            +f'<text x="45" y="42" font-family="DejaVu Sans,sans-serif" font-size="{fs}" fill="{fg}" text-anchor="middle">{company}</text></svg>')
+
 def template_svg(tid,side,fields):
     if generator_id(tid):
         if side not in ('front','back'):raise ValueError('Неизвестная сторона')
+        if side=='back' and fields.get('logo'):return logo_back_svg(tid,fields)
         if not GENERATOR_JS or quickjs is None:raise RuntimeError('Generator unavailable')
         ctx=quickjs.Context()
         ctx.set_memory_limit(16*1024*1024)
         ctx.set_time_limit(1)
         ctx.eval(GENERATOR_JS)
-        return ctx.eval('generateCard('+json.dumps(tid)+','+json.dumps(fields,ensure_ascii=True)+','+('true' if side=='back' else 'false')+')')
+        return ctx.eval('generateCard('+json.dumps(tid)+','+json.dumps({k:v for k,v in fields.items() if k not in ('logo','logoBg')},ensure_ascii=True)+','+('true' if side=='back' else 'false')+')')
     if not re.fullmatch(r'B(?:0[1-9]|[1-6][0-9]|7[0-3])',tid) or side not in ('front','back'):raise ValueError('Неизвестный шаблон')
     if not PRIVATE_CORE or quickjs is None:raise RuntimeError('Preview unavailable')
     ctx=quickjs.Context()
@@ -174,7 +203,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if post:
                 n=int(self.headers.get('Content-Length','0'))
-                if not 0<n<=4000:raise ValueError('Invalid size')
+                if not 0<n<=270000:raise ValueError('Invalid size')
                 p=json.loads(self.rfile.read(n));tid=p['id'];side=p['side'];fields=clean_template_fields(p.get('fields',{}))
                 img=preview_png(tid,side,fields)
             else:
