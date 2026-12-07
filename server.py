@@ -70,7 +70,22 @@ def clean_template_fields(value):
         d['accent']=value['accent']
     return d
 
+GENERATOR_JS=os.environ.get('GID_GENERATOR_JS','')
+GEN_ID=r'G(?:0[1-9]|1[0-2])-0[1-8]-0[1-6]'
+def generator_id(tid):
+    return isinstance(tid,str) and bool(re.fullmatch(GEN_ID,tid))
+def valid_template_id(tid):
+    return isinstance(tid,str) and (generator_id(tid) or bool(re.fullmatch(r'B(?:0[1-9]|[1-6][0-9]|7[0-3])',tid)))
+
 def template_svg(tid,side,fields):
+    if generator_id(tid):
+        if side not in ('front','back'):raise ValueError('Неизвестная сторона')
+        if not GENERATOR_JS or quickjs is None:raise RuntimeError('Generator unavailable')
+        ctx=quickjs.Context()
+        ctx.set_memory_limit(16*1024*1024)
+        ctx.set_time_limit(1)
+        ctx.eval(GENERATOR_JS)
+        return ctx.eval('generateCard('+json.dumps(tid)+','+json.dumps(fields,ensure_ascii=True)+','+('true' if side=='back' else 'false')+')')
     if not re.fullmatch(r'B(?:0[1-9]|[1-6][0-9]|7[0-3])',tid) or side not in ('front','back'):raise ValueError('Неизвестный шаблон')
     if not PRIVATE_CORE or quickjs is None:raise RuntimeError('Preview unavailable')
     ctx=quickjs.Context()
@@ -214,6 +229,14 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     draft=next((i['template'] for i in row[0].get('items',[]) if i.get('template')),None) or draft_from_notes(row[0].get('notes',''))
                 if not draft:return self.send(400,'В заказе нет шаблона визитки')
+                if generator_id(draft.get('id')):
+                    body='<h1>GID Design Generator</h1><p>'+escape(draft['id'])+' · 90 × 50 мм · оригинал без водяных знаков</p>'
+                    for side,label in [('front','Лицевая сторона'),('back','Оборотная сторона')]:
+                        svg=template_svg(draft['id'],side,clean_template_fields(draft))
+                        encoded=base64.b64encode(svg.encode()).decode()
+                        body+='<article><h2>'+label+'</h2><img alt="'+label+'" width="540" style="max-width:100%;height:auto" src="data:image/svg+xml;base64,'+encoded+'"><p><a download="'+draft['id']+'-'+side+'.svg" href="data:image/svg+xml;base64,'+encoded+'">Скачать SVG для печати</a></p></article>'
+                    body+='<p class="muted">Проверьте шрифты, поля и масштаб 100% перед печатью. Вылеты в версии v1 не предусмотрены.</p>'
+                    return self.send(200,shell('Генератор GID — макет',body))
             page=admin_editor(draft)
             if not page:return self.send(503,'Закрытая коллекция не настроена')
             return self.send(200,page)
@@ -344,9 +367,11 @@ class Handler(BaseHTTPRequestHandler):
                 line={'name':name,'qty':qty,'stock':stock,'design':design,'sum':amount}
                 t=item.get('template')
                 if t is not None:
-                    if not isinstance(t,dict) or 'визит' not in name.lower() or design!='Готовый макет':raise ValueError()
+                    if not isinstance(t,dict) or 'визит' not in name.lower():raise ValueError()
                     tid=t.get('id','');title=t.get('title','')
-                    if not isinstance(tid,str) or not re.fullmatch(r'B(?:0[1-9]|[1-6][0-9]|7[0-3])',tid):raise ValueError()
+                    if not valid_template_id(tid):raise ValueError()
+                    if design!=('Индивидуальный (+500 ₽)' if generator_id(tid) else 'Готовый макет'):raise ValueError()
+                    if generator_id(tid):title='GID Design Generator — '+tid
                     if not isinstance(title,str) or len(title)>100:raise ValueError()
                     line['template']={'id':tid,'title':title,**clean_template_fields(t)}
                 files=item.get('files',[])
@@ -476,4 +501,13 @@ if PRIVATE_CORE:
             print('GID preview self-test OK:',tid,side,len(img),flush=True)
     except Exception as exc:
         print('GID preview self-test FAILED:',type(exc).__name__,str(exc)[:300],flush=True)
+if GENERATOR_JS:
+    try:
+        for tid in ('G01-01-01','G04-03-02','G09-08-06','G12-07-04'):
+            for side in ('front','back'):
+                img=preview_png(tid,side,{'company':'GID PRINT STUDIO','person':'Тест','role':'Полиграфия','phone':'+7 900 000 00 00','site':'example.ru','address':'Элиста'})
+                if not bytes(img).startswith(b'\x89PNG\r\n\x1a\n'):raise RuntimeError('Invalid generator PNG')
+                print('GID generator self-test OK:',tid,side,len(img),flush=True)
+    except Exception as exc:
+        print('GID generator self-test FAILED:',type(exc).__name__,str(exc)[:300],flush=True)
 ThreadingHTTPServer(('0.0.0.0',int(os.environ.get('PORT','10000'))),Handler).serve_forever()
