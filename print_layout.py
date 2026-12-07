@@ -26,12 +26,23 @@ def crop_marks(page,rect):
             page.draw_line((x+sign*d,y),(x+sign*(d+l),y),color=(0,0,0),width=.25)
             page.draw_line((x,y+ysign*d),(x,y+ysign*(d+l)),color=(0,0,0),width=.25)
 
-def make_pdf(sources,quantity,mode='both',flip='long',start=1,count=100,marks=True):
+def invitation_rect(slot,reverse=False,flip='long'):
+    # A4 landscape, two upright 100 x 150 mm invitations.
+    if reverse and flip=='short':slot=1-slot
+    x=(H-202*MM)/2+slot*102*MM
+    y=(W-150*MM)/2
+    return fitz.Rect(x,y,x+100*MM,y+150*MM)
+
+def make_pdf(sources,quantity,mode='both',flip='long',start=1,count=100,marks=True,product='card'):
+    if product not in ('card','invitation'):raise ValueError('Неизвестный формат')
+    per_sheet=2 if product=='invitation' else 10
+    page_w,page_h=(H,W) if product=='invitation' else (W,H)
+    slot_rect=invitation_rect if product=='invitation' else card_rect
     if not 1<=quantity<=10000 or flip not in ('long','short') or mode not in ('front','back','both'):
         raise ValueError('Некорректные настройки печати')
     sides=['front','back'] if mode=='both' else [mode]
     if any(side not in sources for side in sides):raise ValueError('В заказе отсутствует выбранная сторона')
-    total=math.ceil(quantity/10)
+    total=math.ceil(quantity/per_sheet)
     if not 1<=start<=total or not 1<=count<=100:raise ValueError('Некорректный диапазон листов')
     docs={}
     xrefs={}
@@ -44,13 +55,13 @@ def make_pdf(sources,quantity,mode='both',flip='long',start=1,count=100,marks=Tr
                 docs[side]=doc
                 if doc.needs_pass or not 0<=pno<len(doc):raise ValueError('PDF защищён или не содержит нужную страницу')
         for sheet in range(start-1,min(total,start-1+count)):
-            n=min(10,quantity-sheet*10)
+            n=min(per_sheet,quantity-sheet*per_sheet)
             for side in sides:
-                page=out.new_page(width=W,height=H)
+                page=out.new_page(width=page_w,height=page_h)
                 reverse=side=='back' and 'front' in sources
                 kind,raw,pno=sources[side]
                 for slot in range(n):
-                    rect=card_rect(slot,reverse,flip)
+                    rect=slot_rect(slot,reverse,flip)
                     if kind=='pdf':
                         page.show_pdf_page(rect,docs[side],pno,keep_proportion=True)
                     elif side in xrefs:
@@ -58,7 +69,7 @@ def make_pdf(sources,quantity,mode='both',flip='long',start=1,count=100,marks=Tr
                     else:
                         xrefs[side]=page.insert_image(rect,stream=raw,keep_proportion=True)
                     if marks:crop_marks(page,rect)
-        out.set_metadata({'title':'GID PRINT STUDIO — A4 90 x 50 mm','creator':'GID Print Studio'})
+        out.set_metadata({'title':'GID PRINT STUDIO — A4 '+('100 x 150 mm' if product=='invitation' else '90 x 50 mm'),'creator':'GID Print Studio'})
         return out.tobytes(garbage=3,deflate=True)
     finally:
         out.close()
