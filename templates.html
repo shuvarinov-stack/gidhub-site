@@ -27,4 +27,4 @@ function render(){const q=$('search').value.toLowerCase().trim();const found=tem
 $('search').oninput=render;fields.forEach(x=>$(x).oninput=schedule);$('close').onclick=()=>{revision++;clearTimeout(timer);$('editor').hidden=true};
 $('order').onclick=()=>{if(!current)return;try{sessionStorage.setItem('gid-template-draft',JSON.stringify({id:current.id,title:current.title,...data()}))}catch(e){$('previewStatus').textContent='Не удалось сохранить данные. Разрешите хранение данных сайта.';return}location.href='index.html#calc'};
 render();
-</script></body></html>
+</script><script src="gallery-favorites.js?v=1"></script></body></html>
