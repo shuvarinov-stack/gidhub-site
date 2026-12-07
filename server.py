@@ -1,4 +1,3 @@
-import hashlib
 import os,json,hmac,base64,urllib.request,urllib.error,secrets
 try:
     import psycopg
@@ -36,24 +35,6 @@ PASSWORD=os.environ.get('ADMIN_PASSWORD','')
 REPO='shuvarinov-stack/gidhub-site'
 CSRF=secrets.token_urlsafe(32)
 STATUSES=['Новый','Подтверждён','В производстве','Готов к выдаче','Выполнен','Отменён']
-STUDIO_PRINT_FORMATS={
-    'Детские приглашения':'invitation','Карточки для новорождённых':'invitation','Фотомагниты':'invitation',
-    'Калмыцкая национальная коллекция':'invitation','Развивающие карточки':'invitation','Фото на документы':'invitation',
-    'Фотоколлажи':'invitation','Фотопечать':'invitation','QR-карточки':'sticker','Логотипы на карточках':'card',
-    'Бирки и карточки для бизнеса':'studio_tag','Обёртки для шоколада':'studio_wrapper','Конверты для денег':'studio_a4',
-    'Меню для кафе':'studio_a4','Прайс-листы для салонов':'studio_a4','Фотокалендари':'studio_a4',
-    'Раскраски':'studio_a4','Подарочная упаковка':'studio_a4',
-}
-PRINT_PER_SHEET={'card':10,'invitation':2,'certificate':1,'sticker':15,'studio_tag':9,'studio_wrapper':1,'studio_a4':1}
-PRINT_SIZES={'card':'90 × 50 мм','invitation':'100 × 150 мм','certificate':'210 × 148 мм','sticker':'50 × 50 мм','studio_tag':'50 × 90 мм','studio_wrapper':'180 × 150 мм','studio_a4':'210 × 297 мм'}
-def print_format(name):
-    if name in STUDIO_PRINT_FORMATS:return STUDIO_PRINT_FORMATS[name]
-    lower=name.lower()
-    if 'наклей' in lower:return 'sticker'
-    if 'сертификат' in lower:return 'certificate'
-    if 'приглаш' in lower:return 'invitation'
-    if 'визит' in lower:return 'card'
-    return None
 PAGE="<!doctype html><html lang=\"ru\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>GID Admin</title><style>*{box-sizing:border-box}body{margin:0;background:#f4f3ef;color:#242521;font:16px Arial}header{background:#242521;color:#fff;padding:22px 6%;display:flex;justify-content:space-between;align-items:center}header b{letter-spacing:3px}a{color:inherit}main{max-width:1000px;margin:auto;padding:24px}h1{font:36px Georgia;margin:12px 0}small{color:#777}.stats{background:white;border:1px solid #dedbd2;padding:20px;margin:20px 0;border-radius:12px}.products{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:16px}article{background:white;border:1px solid #dedbd2;padding:18px;border-radius:12px}label{display:block;font-size:13px;margin:10px 0;color:#555}input{display:block;width:100%;padding:12px;border:1px solid #ccc;border-radius:6px;font:16px Arial;margin-top:5px}input[type=color]{height:44px;padding:4px}button{border:0;border-radius:7px;background:#242521;color:white;padding:13px 18px;font:inherit;cursor:pointer}.remove{background:#f8e9e6;color:#9c3129}.bar{position:sticky;bottom:0;background:#f4f3ef;padding:15px 0;display:flex;gap:12px;flex-wrap:wrap}.gold{background:#a98d58;color:#171713}</style></head><body><header><b>GID / ADMIN</b><a href=\"https://shuvarinov-stack.github.io/gidhub-site/\">Магазин ↗</a><a href=\"/orders\">Заказы</a></header><main><small>УПРАВЛЕНИЕ МАГАЗИНОМ</small><h1>Каталог продукции</h1><p>Редактируйте товары и цены. Изменения появятся на сайте после публикации GitHub Pages.</p><div class=\"stats\"><strong id=\"count\"></strong><p id=\"notice\" role=\"status\"></p></div><form method=\"post\" id=\"form\"><input type=\"hidden\" name=\"sha\" value=\"__SHA__\"><input type=\"hidden\" name=\"catalog\" id=\"catalog\"><input type=\"hidden\" name=\"csrf\" value=\"__CSRF__\"><div class=\"products\" id=\"products\"></div><div class=\"bar\"><button type=\"button\" id=\"add\">+ Добавить товар</button><button class=\"gold\">Сохранить изменения</button></div></form></main><script type=\"application/json\" id=\"data\">__DATA__</script><script>const items=JSON.parse(document.getElementById('data').textContent);const root=document.getElementById('products');function render(){root.replaceChildren();document.getElementById('count').textContent=items.length+' товаров';items.forEach((p,i)=>{const a=document.createElement('article');const title=document.createElement('h3');title.textContent=p.name;const d=document.createElement('details');const summary=document.createElement('summary');summary.textContent=p.name+' — '+p.price+' ₽';d.append(summary);a.append(d);for(const [key,label,type] of [['name','Название','text'],['size','Размер','text'],['price','Цена, ₽','number'],['title','Текст на превью','text'],['color','Цвет превью','color']]){const l=document.createElement('label');l.textContent=label;const input=document.createElement('input');input.type=type;input.value=p[key];input.required=true;if(type==='number'){input.min=0;input.max=100000;input.step=1}else if(type==='text')input.maxLength=150;input.oninput=()=>{p[key]=type==='number'?Number(input.value):input.value;summary.textContent=p.name+' — '+p.price+' ₽'};l.append(input);d.append(l)}const b=document.createElement('button');b.type='button';b.className='remove';b.textContent='Удалить';b.onclick=()=>{if(items.length===1){alert('Оставьте хотя бы один товар');return}if(confirm('Удалить товар?')){items.splice(i,1);render()}};d.append(b);root.append(a)})}document.getElementById('add').onclick=()=>{if(items.length>=200)return;items.push({name:'Новый товар',size:'A4',price:100,title:'GID',color:'#c6b7a0'});render();root.lastElementChild.querySelector('details').open=true;root.lastElementChild.scrollIntoView({block:'center'})};document.getElementById('form').onsubmit=()=>{root.querySelectorAll('details').forEach(d=>d.open=true);document.getElementById('catalog').value=JSON.stringify(items)};if(location.search==='?saved=1')document.getElementById('notice').textContent='Каталог сохранён в GitHub.';render();</script></body></html>"
 ADMIN_CSS="body{margin:0;background:#f1f5f9;color:#17233a;font:16px Arial}header{background:#17233a;color:white;padding:18px;display:flex;gap:14px;align-items:center;flex-wrap:wrap}header a{text-decoration:none;padding:9px;border-radius:8px;background:#ffffff18}main{max-width:1000px;margin:auto;padding:20px}h1{font:bold 30px Arial}button{cursor:pointer}article{background:white;border:1px solid #dce3ed;border-radius:14px;padding:18px;margin:12px 0;overflow-wrap:anywhere}input,select,button{font:16px Arial;padding:12px;border-radius:8px;border:1px solid #cbd5e1}button{background:#2459ba;color:white;border:0} .metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin:20px 0}.metric{background:white;border-radius:12px;padding:16px}.metric b{display:block;font-size:26px;margin-top:8px}.muted{color:#64748b}.toolbar{display:flex;gap:10px;flex-wrap:wrap;margin:15px 0}.toolbar input{flex:1;min-width:160px}.tag{display:inline-block;background:#e8eefb;color:#2459ba;padding:6px 10px;border-radius:20px}details summary{cursor:pointer;font-weight:bold;padding:10px 0}form{display:flex;gap:8px;flex-wrap:wrap}form select{flex:1;min-width:150px} [hidden]{display:none!important}@media(max-width:600px){main{padding:14px}header{gap:8px}header b{width:100%}button{min-height:44px}}:root{color-scheme:light}header{background:#17233a;color:#fff}header a,header a:link,header a:visited{color:#fff!important;background:#35425a;text-decoration:none;display:inline-flex;align-items:center;min-height:44px;box-sizing:border-box;font-weight:600}header a:hover,header a:active{background:#465773;color:#fff!important}header a:focus-visible{outline:2px solid #fff;outline-offset:3px}main a,main a:visited{color:#194a9b;text-decoration:underline}input,select,textarea{color:#17233a;background:#fff}input::placeholder,textarea::placeholder{color:#596579;opacity:1}button{background:#2459ba;color:#fff}button:disabled{background:#dce3ed;color:#46546b}.muted{color:#52627a}"
 ADMIN_NAV="<header><b>GID • Управление</b><a href=\"/orders\">Заказы</a><a href=\"/catalog\">Товары и цены</a><a href=\"/admin/templates\">Макеты</a><a href=\"https://shuvarinov-stack.github.io/gidhub-site/\">Магазин ↗</a></header>"
@@ -306,9 +287,12 @@ class Handler(BaseHTTPRequestHandler):
                 row=c.execute('SELECT payload FROM orders WHERE id=%s',(oid,)).fetchone()
                 if not row:return self.send(404,'Заказ не найден')
                 item=row[0]['items'][int(idx)]
-                print_product=print_format(item['name'])
-                if not print_product:raise ValueError('Раскладка A4 для этого изделия пока недоступна')
-                per_sheet=PRINT_PER_SHEET[print_product]
+                invitation='приглаш' in item['name'].lower()
+                certificate='сертификат' in item['name'].lower()
+                sticker='наклей' in item['name'].lower()
+                if not invitation and not certificate and not sticker and 'визит' not in item['name'].lower():raise ValueError('Раскладка A4 доступна для визиток, приглашений, сертификатов и наклеек')
+                print_product='sticker' if sticker else 'certificate' if certificate else 'invitation' if invitation else 'card'
+                per_sheet={'card':10,'invitation':2,'certificate':1,'sticker':15}[print_product]
                 sources={}
                 t=item.get('template')
                 if t:
@@ -349,7 +333,7 @@ class Handler(BaseHTTPRequestHandler):
                 try:pdf=make_pdf(sources,qty,mode,flip,first,count,marks,product=print_product)
                 finally:PREVIEW_LOCK.release()
                 self.send_response(200);self.send_header('Content-Type','application/pdf');self.send_header('Content-Disposition','inline; filename="GID-'+oid+'-'+mode+'-A4.pdf"');self.send_header('Cache-Control','private, no-store');self.send_header('X-Content-Type-Options','nosniff');self.send_header('Content-Length',str(len(pdf)));self.end_headers();self.wfile.write(pdf);return
-            body='<h1>Макет для печати</h1><p>Заказ № '+escape(oid)+' · '+str(qty)+(' шт. · '+PRINT_SIZES[print_product])+'</p><article><h2>Лист A4</h2><p><strong>'+(str(per_sheet)+' шт. на листе A4')+'</strong> · '+str(sheets)+' листов бумаги. Последний лист содержит остаток тиража.</p>'
+            body='<h1>Макет для печати</h1><p>Заказ № '+escape(oid)+' · '+str(qty)+({'card':' визиток · 90 × 50 мм','invitation':' приглашений · 100 × 150 мм','certificate':' сертификатов · 210 × 148 мм','sticker':' наклеек · 50 × 50 мм'}[print_product])+'</p><article><h2>Лист A4</h2><p><strong>'+({'card':'10 визиток на листе','invitation':'2 приглашения на листе (альбомная ориентация)','certificate':'1 сертификат A5 на листе A4 (альбомная ориентация)','sticker':'15 квадратных наклеек на листе A4'}[print_product])+'</strong> · '+str(sheets)+' листов бумаги. Последний лист содержит остаток тиража.</p>'
             if len(sources)==1:body+='<p>В заказе загружена только '+('лицевая' if 'front' in sources else 'оборотная')+' сторона. Печать односторонняя.</p>'
             else:body+='<p>Доступны обе стороны. В двустороннем PDF страницы чередуются: лицо, оборот.</p>'
             body+='<form method="get" action="/admin/print.pdf" style="display:grid;gap:12px"><input type="hidden" name="order" value="'+oid+'"><input type="hidden" name="item" value="'+idx+'"><label>Стороны<select name="mode" style="display:block;width:100%">'
@@ -508,24 +492,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(401);self.send_header('WWW-Authenticate','Basic realm="GID Admin"');self.end_headers();return False
         return True
     def do_OPTIONS(self):
-        if self.path not in ('/api/orders','/api/template-preview','/api/order-status') or self.headers.get('Origin')!=ORIGIN:return self.send(403,'Forbidden')
+        if self.path not in ('/api/orders','/api/template-preview') or self.headers.get('Origin')!=ORIGIN:return self.send(403,'Forbidden')
         self.send_response(204);self.send_header('Access-Control-Allow-Origin',ORIGIN);self.send_header('Access-Control-Allow-Methods','POST, OPTIONS');self.send_header('Access-Control-Allow-Headers','Content-Type');self.end_headers()
     def api(self,status,data):
         self.send_response(status);self.send_header('Content-Type','application/json');self.send_header('Access-Control-Allow-Origin',ORIGIN);self.send_header('Cache-Control','no-store');self.end_headers();self.wfile.write(json.dumps(data,ensure_ascii=False).encode())
-    def order_status(self):
-        if self.headers.get('Origin')!=ORIGIN:return self.api(403,{'error':'Forbidden'})
-        try:
-            n=int(self.headers.get('Content-Length','0'))
-            if not 0<n<=1000:raise ValueError()
-            p=json.loads(self.rfile.read(n));oid=p.get('id','');token=p.get('tracking','')
-            if not isinstance(oid,str) or not re.fullmatch(r'[0-9a-f]{16}',oid) or not isinstance(token,str) or not re.fullmatch(r'[0-9a-f]{48}',token):raise ValueError()
-            with db() as c:
-                row=c.execute('SELECT status,payload FROM orders WHERE id=%s',(oid,)).fetchone()
-            if not row or not hmac.compare_digest(str(row[1].get('tracking_hash','')),hashlib.sha256(token.encode()).hexdigest()):
-                return self.api(404,{'error':'Заказ не найден'})
-            return self.api(200,{'id':oid,'status':row[0],'total':row[1]['total']})
-        except (ValueError,TypeError,KeyError,AttributeError):return self.api(400,{'error':'Некорректный код заказа'})
-        except Exception:return self.api(503,{'error':'Статус временно недоступен'})
     def order(self):
         if self.headers.get('Origin')!=ORIGIN:return self.api(403,{'error':'Forbidden'})
         try:
@@ -539,8 +509,7 @@ class Handler(BaseHTTPRequestHandler):
             for item in p['items']:
                 name=item['name'];qty=item['qty'];stock=item['stock'];design=item['design']
                 if type(qty)!=int or not 1<=qty<=10000 or stock not in ('Стандартная','Премиальная') or design not in ('Готовый макет','Индивидуальный (+500 ₽)'):raise ValueError()
-                discount=85 if qty>=100 else 90 if qty>=50 else 95 if qty>=10 else 100
-                amount=(prices[name]*qty*(130 if stock=='Премиальная' else 100)*discount+5000)//10000+(500 if design!='Готовый макет' else 0)
+                amount=round(prices[name]*qty*(1.3 if stock=='Премиальная' else 1)+(500 if design!='Готовый макет' else 0))
                 line={'name':name,'qty':qty,'stock':stock,'design':design,'sum':amount}
                 t=item.get('template')
                 if t is not None:
@@ -576,9 +545,9 @@ class Handler(BaseHTTPRequestHandler):
                         line['files'].append({'name':fn,'size':len(raw),**({'side':side} if side else {})})
                         uploads.append((len(lines),fi,fn,raw))
                 lines.append(line);total+=amount
-            oid=secrets.token_hex(8);tracking=secrets.token_hex(24)
+            oid=secrets.token_hex(8)
             with db() as c:
-                c.execute('INSERT INTO orders(id,payload) VALUES (%s,%s)',(oid,Jsonb({'client':client,'contact':contact,'notes':notes,'items':lines,'total':total,'tracking_hash':hashlib.sha256(tracking.encode()).hexdigest()})))
+                c.execute('INSERT INTO orders(id,payload) VALUES (%s,%s)',(oid,Jsonb({'client':client,'contact':contact,'notes':notes,'items':lines,'total':total})))
                 if uploads:
                     c.execute('CREATE TABLE IF NOT EXISTS order_files (order_id text REFERENCES orders(id) ON DELETE CASCADE, line_no integer, file_no integer, filename text NOT NULL, content bytea NOT NULL, PRIMARY KEY(order_id,line_no,file_no))')
                     for li,fi,fn,raw in uploads:
@@ -589,7 +558,7 @@ class Handler(BaseHTTPRequestHandler):
                     req=urllib.request.Request('https://api.telegram.org/bot'+BOT+'/sendMessage',data=json.dumps({'chat_id':CHAT,'text':'Новый заказ GID №'+oid+' — '+str(total)+' ₽. Откройте админ-панель: https://gid-print-admin.onrender.com/orders'}).encode(),headers={'Content-Type':'application/json'})
                     with urllib.request.urlopen(req,timeout=8) as resp:notified=json.load(resp).get('ok',False)
                 except Exception:pass
-            self.api(201,{'id':oid,'total':total,'notified':notified,'tracking':tracking})
+            self.api(201,{'id':oid,'total':total,'notified':notified})
         except (ValueError,KeyError,TypeError):self.api(400,{'error':'Проверьте данные заказа'})
         except Exception:self.api(503,{'error':'Приём заказов временно недоступен'})
     def delete_order(self):
@@ -628,7 +597,7 @@ class Handler(BaseHTTPRequestHandler):
                     for fi,f in enumerate(item.get('files',[])):
                         side_label={'front':'Лицевая сторона','back':'Оборотная сторона'}.get(f.get('side'),'Макет')
                         body+='<p><a href="/admin/order-file?order='+escape(oid)+'&amp;item='+str(ix)+'&amp;file='+str(fi)+'">'+side_label+': скачать '+escape(f['name'])+'</a> · '+str(round(f['size']/1024))+' КБ</p>'
-                    if print_format(item['name']) and (item.get('template') or item.get('files')):
+                    if any(t in item['name'].lower() for t in ('визит','приглаш','сертификат','наклей')) and (item.get('template') or item.get('files')):
                         body+='<p><a style="display:inline-block;background:#2459ba;color:white;padding:12px 16px;border-radius:8px;text-decoration:none;font-weight:bold" href="/admin/print?order='+escape(oid)+'&amp;item='+str(ix)+'">Макет для печати A4</a></p>'
                     t=item.get('template')
                     if t:
@@ -676,7 +645,6 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:self.send(503,escape(str(e)))
     def do_POST(self):
         if self.path=='/api/orders':return self.order()
-        if self.path=='/api/order-status':return self.order_status()
         if self.path=='/api/template-preview':return self.image_preview(True)
         if urlsplit(self.path).path=='/pay':return self.customer_payment(True)
         if self.path=='/api/yookassa/webhook':return self.yk_webhook()

@@ -13,4 +13,4 @@ $('search').oninput=()=>{page=0;render()};$('prev').onclick=()=>{page--;render()
 form.oninput=preview;$('close').onclick=()=>{$('edit').hidden=true;$('gallery').hidden=false;current=null;window.scrollTo(0,0)};
 form.onsubmit=e=>{e.preventDefault();if(!current)return;try{sessionStorage.setItem('gid-certificate-draft',JSON.stringify({id:current.id,fields:values()}));location.href='index.html?from=certificate#calc'}catch(err){$('status').textContent='Не удалось сохранить макет. Проверьте настройки браузера.'}};
 render();try{const d=JSON.parse(sessionStorage.getItem('gid-certificate-draft')||'null');if(new URLSearchParams(location.search).has('edit')&&C.get(d?.id))select(C.get(d.id),d.fields)}catch{}
-</script><script src="gallery-favorites.js?v=1"></script></body></html>
+</script></body></html>
