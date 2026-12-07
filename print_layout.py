@@ -33,11 +33,18 @@ def invitation_rect(slot,reverse=False,flip='long'):
     y=(W-150*MM)/2
     return fitz.Rect(x,y,x+100*MM,y+150*MM)
 
+def certificate_rect(slot,reverse=False,flip='long'):
+    # Center one full-size A5 landscape certificate on A4 landscape;
+    # leave safe margins for a non-borderless printer and crop marks.
+    x=(H-210*MM)/2
+    y=(W-148*MM)/2
+    return fitz.Rect(x,y,x+210*MM,y+148*MM)
+
 def make_pdf(sources,quantity,mode='both',flip='long',start=1,count=100,marks=True,product='card'):
-    if product not in ('card','invitation'):raise ValueError('Неизвестный формат')
-    per_sheet=2 if product=='invitation' else 10
-    page_w,page_h=(H,W) if product=='invitation' else (W,H)
-    slot_rect=invitation_rect if product=='invitation' else card_rect
+    if product not in ('card','invitation','certificate'):raise ValueError('Неизвестный формат')
+    per_sheet={'card':10,'invitation':2,'certificate':1}[product]
+    page_w,page_h=(H,W) if product in ('invitation','certificate') else (W,H)
+    slot_rect={'card':card_rect,'invitation':invitation_rect,'certificate':certificate_rect}[product]
     if not 1<=quantity<=10000 or flip not in ('long','short') or mode not in ('front','back','both'):
         raise ValueError('Некорректные настройки печати')
     sides=['front','back'] if mode=='both' else [mode]
@@ -69,7 +76,7 @@ def make_pdf(sources,quantity,mode='both',flip='long',start=1,count=100,marks=Tr
                     else:
                         xrefs[side]=page.insert_image(rect,stream=raw,keep_proportion=True)
                     if marks:crop_marks(page,rect)
-        out.set_metadata({'title':'GID PRINT STUDIO — A4 '+('100 x 150 mm' if product=='invitation' else '90 x 50 mm'),'creator':'GID Print Studio'})
+        out.set_metadata({'title':'GID PRINT STUDIO — A4 '+({'card':'90 x 50 mm','invitation':'100 x 150 mm','certificate':'210 x 148 mm'}[product]),'creator':'GID Print Studio'})
         return out.tobytes(garbage=3,deflate=True)
     finally:
         out.close()
