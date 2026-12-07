@@ -89,7 +89,10 @@ def preview_png(tid,side,fields):
             watermark+='<text x="'+str(x)+'" y="'+str(y)+'">GID • ОБРАЗЕЦ</text>'
     watermark+='</g>'
     svg=svg.replace('</svg>',watermark+'</svg>')
-    return resvg_py.svg_to_bytes(svg_string=svg,width=360,height=200,font_family='DejaVu Sans')
+    # resvg_py defaults to dpi=0; physical mm dimensions can become zero.
+    # Raster previews use explicit pixel dimensions; originals remain 90x50 mm.
+    svg=svg.replace('width="90mm" height="50mm"','width="360" height="200"',1)
+    return resvg_py.svg_to_bytes(svg_string=svg,width=360,height=200,dpi=96.0,font_family='DejaVu Sans',sans_serif_family='DejaVu Sans',serif_family='DejaVu Serif')
 
 @functools.lru_cache(maxsize=160)
 def cached_preview(tid,side):
@@ -130,8 +133,12 @@ class Handler(BaseHTTPRequestHandler):
                 q=parse_qs(urlsplit(self.path).query);tid=q.get('id',[''])[0];side=q.get('side',['front'])[0]
                 img=cached_preview(tid,side)
             self.send_response(200);self.send_header('Content-Type','image/png');self.send_header('X-Content-Type-Options','nosniff');self.send_header('Access-Control-Allow-Origin',ORIGIN);self.send_header('Cache-Control','no-store' if post else 'public, max-age=86400');self.send_header('Content-Length',str(len(img)));self.end_headers();self.wfile.write(img)
-        except (ValueError,TypeError,KeyError):self.api(400,{'error':'Проверьте данные макета'})
-        except Exception:self.api(503,{'error':'Предпросмотр временно недоступен'})
+        except (ValueError,TypeError,KeyError) as exc:
+            self.log_error('Template preview failed: %s',type(exc).__name__)
+            self.api(400,{'error':'Проверьте данные макета'})
+        except Exception as exc:
+            self.log_error('Template preview failed: %s',type(exc).__name__)
+            self.api(503,{'error':'Предпросмотр временно недоступен'})
         finally:PREVIEW_LOCK.release()
     def templates_admin(self):
         try:
@@ -259,4 +266,13 @@ class Handler(BaseHTTPRequestHandler):
             github('PUT',{'message':'Update catalog via GID admin','sha':f['sha'][0],'content':base64.b64encode(json.dumps(data,ensure_ascii=False).encode()).decode()})
             self.send_response(303);self.send_header('Location','/catalog?saved=1');self.end_headers()
         except Exception as e:self.send(400,escape(str(e)))
+# Test the actual PNG generator on known non-customer data before serving.
+if PRIVATE_CORE:
+    try:
+        for tid,side in [('B01','front'),('B01','back'),('B70','front')]:
+            img=cached_preview(tid,side)
+            if not bytes(img).startswith(b'\x89PNG\r\n\x1a\n'):raise RuntimeError('Invalid PNG output')
+            print('GID preview self-test OK:',tid,side,len(img),flush=True)
+    except Exception as exc:
+        print('GID preview self-test FAILED:',type(exc).__name__,str(exc)[:300],flush=True)
 ThreadingHTTPServer(('0.0.0.0',int(os.environ.get('PORT','10000'))),Handler).serve_forever()
