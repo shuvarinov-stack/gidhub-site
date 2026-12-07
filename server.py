@@ -173,6 +173,17 @@ class Handler(BaseHTTPRequestHandler):
             self.log_error('Template preview failed: %s',type(exc).__name__)
             self.api(503,{'error':'Предпросмотр временно недоступен'})
         finally:PREVIEW_LOCK.release()
+    def order_file(self):
+        try:
+            from urllib.parse import quote
+            q=parse_qs(urlsplit(self.path).query);oid=q.get('order',[''])[0];li=q.get('item',[''])[0];fi=q.get('file',[''])[0]
+            if not re.fullmatch(r'[0-9a-f]{16}',oid) or not li.isdigit() or not fi.isdigit() or int(li)>29 or int(fi)>1:return self.send(400,'Некорректная ссылка')
+            with db() as c:
+                row=c.execute('SELECT filename,content FROM order_files WHERE order_id=%s AND line_no=%s AND file_no=%s',(oid,int(li),int(fi))).fetchone()
+            if not row:return self.send(404,'Файл не найден')
+            fn,raw=row;raw=bytes(raw)
+            self.send_response(200);self.send_header('Content-Type','application/octet-stream');self.send_header('Content-Disposition',"attachment; filename*=UTF-8''"+quote(fn,safe=''));self.send_header('X-Content-Type-Options','nosniff');self.send_header('Cache-Control','private, no-store');self.send_header('Content-Length',str(len(raw)));self.end_headers();self.wfile.write(raw)
+        except Exception:return self.send(404,'Файл недоступен')
     def order_preview(self):
         try:
             q=parse_qs(urlsplit(self.path).query)
@@ -320,11 +331,11 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get('Origin')!=ORIGIN:return self.api(403,{'error':'Forbidden'})
         try:
             n=int(self.headers.get('Content-Length','0'))
-            if not 0<n<100000:return self.api(400,{'error':'Invalid size'})
+            if not 0<n<=14*1024*1024:return self.api(413,{'error':'Файлы слишком большие'})
             p=json.loads(self.rfile.read(n));client=str(p['client']).strip();contact=str(p['contact']).strip();notes=str(p.get('notes',''))
             if not 1<=len(client)<=100 or not 3<=len(contact)<=150 or len(notes)>2000:raise ValueError()
             catalog=json.loads(base64.b64decode(github()['content']))
-            prices={x['name']:x['price'] for x in catalog};lines=[];total=0
+            prices={x['name']:x['price'] for x in catalog};lines=[];total=0;uploads=[];upload_size=0
             if not 1<=len(p['items'])<=30:raise ValueError()
             for item in p['items']:
                 name=item['name'];qty=item['qty'];stock=item['stock'];design=item['design']
@@ -338,10 +349,32 @@ class Handler(BaseHTTPRequestHandler):
                     if not isinstance(tid,str) or not re.fullmatch(r'B(?:0[1-9]|[1-6][0-9]|7[0-3])',tid):raise ValueError()
                     if not isinstance(title,str) or len(title)>100:raise ValueError()
                     line['template']={'id':tid,'title':title,**clean_template_fields(t)}
+                files=item.get('files',[])
+                if not isinstance(files,list) or len(files)>2 or (files and (t is not None or design!='Готовый макет')):raise ValueError()
+                if files:
+                    line['files']=[]
+                    for f in files:
+                        if not isinstance(f,dict):raise ValueError()
+                        fn=f.get('name','');encoded=f.get('data','')
+                        if not isinstance(fn,str) or not 1<=len(fn)<=180 or any(ord(ch)<32 for ch in fn):raise ValueError()
+                        if not isinstance(encoded,str) or len(encoded)>7*1024*1024:raise ValueError()
+                        ext=fn.lower().rsplit('.',1)[-1]
+                        raw=base64.b64decode(encoded,validate=True)
+                        if not 0<len(raw)<=5*1024*1024:raise ValueError()
+                        if not ((ext=='pdf' and raw.startswith(b'%PDF-')) or (ext=='png' and raw.startswith(b'\x89PNG\r\n\x1a\n')) or (ext in ('jpg','jpeg') and raw.startswith(b'\xff\xd8\xff'))):raise ValueError()
+                        upload_size+=len(raw)
+                        if upload_size>10*1024*1024:raise ValueError()
+                        fi=len(line['files'])
+                        line['files'].append({'name':fn,'size':len(raw)})
+                        uploads.append((len(lines),fi,fn,raw))
                 lines.append(line);total+=amount
             oid=secrets.token_hex(8)
             with db() as c:
                 c.execute('INSERT INTO orders(id,payload) VALUES (%s,%s)',(oid,Jsonb({'client':client,'contact':contact,'notes':notes,'items':lines,'total':total})))
+                if uploads:
+                    c.execute('CREATE TABLE IF NOT EXISTS order_files (order_id text REFERENCES orders(id) ON DELETE CASCADE, line_no integer, file_no integer, filename text NOT NULL, content bytea NOT NULL, PRIMARY KEY(order_id,line_no,file_no))')
+                    for li,fi,fn,raw in uploads:
+                        c.execute('INSERT INTO order_files(order_id,line_no,file_no,filename,content) VALUES (%s,%s,%s,%s,%s)',(oid,li,fi,fn,raw))
             notified=False
             if BOT and CHAT:
                 try:
@@ -364,6 +397,8 @@ class Handler(BaseHTTPRequestHandler):
                 body+='<article data-status="'+escape(status)+'"><span class="tag">'+escape(status)+'</span><h2>'+escape(p['client'])+' · '+str(p['total'])+' ₽</h2><p>'+escape(p['contact'])+'</p><p class="muted">№ '+escape(oid)+' · '+escape(created.strftime('%d.%m.%Y %H:%M'))+' UTC</p><details><summary>Состав заказа и пожелания</summary><p>'+escape(p['notes'])+'</p>'
                 for ix,item in enumerate(p['items']):
                     body+='<p>'+escape(item['name'])+' · '+str(item['qty'])+' шт. · '+escape(item['stock'])+' · '+escape(item['design'])+'</p>'
+                    for fi,f in enumerate(item.get('files',[])):
+                        body+='<p><a href="/admin/order-file?order='+escape(oid)+'&amp;item='+str(ix)+'&amp;file='+str(fi)+'">Скачать макет: '+escape(f['name'])+'</a> · '+str(round(f['size']/1024))+' КБ</p>'
                     t=item.get('template')
                     if t:
                         base='/admin/order-preview?order='+escape(oid)+'&amp;item='+str(ix)
@@ -393,6 +428,7 @@ class Handler(BaseHTTPRequestHandler):
         if urlsplit(self.path).path=='/pay':return self.customer_payment()
         if not self.auth():return
         if urlsplit(self.path).path=='/admin/templates':return self.templates_admin()
+        if urlsplit(self.path).path=='/admin/order-file':return self.order_file()
         if urlsplit(self.path).path=='/admin/order-preview':return self.order_preview()
         if urlsplit(self.path).path in ('/','/orders'):return self.orders_page()
         try:
