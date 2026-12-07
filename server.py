@@ -448,9 +448,13 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(files,list) or len(files)>2 or (files and (t is not None or design!='Готовый макет')):raise ValueError()
                 if files:
                     line['files']=[]
+                    seen_sides=set()
                     for f in files:
                         if not isinstance(f,dict):raise ValueError()
-                        fn=f.get('name','');encoded=f.get('data','')
+                        fn=f.get('name','');encoded=f.get('data','');side=f.get('side')
+                        if side is not None:
+                            if side not in ('front','back') or side in seen_sides:raise ValueError()
+                            seen_sides.add(side)
                         if not isinstance(fn,str) or not 1<=len(fn)<=180 or any(ord(ch)<32 for ch in fn):raise ValueError()
                         if not isinstance(encoded,str) or len(encoded)>7*1024*1024:raise ValueError()
                         ext=fn.lower().rsplit('.',1)[-1]
@@ -460,7 +464,7 @@ class Handler(BaseHTTPRequestHandler):
                         upload_size+=len(raw)
                         if upload_size>10*1024*1024:raise ValueError()
                         fi=len(line['files'])
-                        line['files'].append({'name':fn,'size':len(raw)})
+                        line['files'].append({'name':fn,'size':len(raw),**({'side':side} if side else {})})
                         uploads.append((len(lines),fi,fn,raw))
                 lines.append(line);total+=amount
             oid=secrets.token_hex(8)
@@ -513,7 +517,8 @@ class Handler(BaseHTTPRequestHandler):
                 for ix,item in enumerate(p['items']):
                     body+='<p>'+escape(item['name'])+' · '+str(item['qty'])+' шт. · '+escape(item['stock'])+' · '+escape(item['design'])+'</p>'
                     for fi,f in enumerate(item.get('files',[])):
-                        body+='<p><a href="/admin/order-file?order='+escape(oid)+'&amp;item='+str(ix)+'&amp;file='+str(fi)+'">Скачать макет: '+escape(f['name'])+'</a> · '+str(round(f['size']/1024))+' КБ</p>'
+                        side_label={'front':'Лицевая сторона','back':'Оборотная сторона'}.get(f.get('side'),'Макет')
+                        body+='<p><a href="/admin/order-file?order='+escape(oid)+'&amp;item='+str(ix)+'&amp;file='+str(fi)+'">'+side_label+': скачать '+escape(f['name'])+'</a> · '+str(round(f['size']/1024))+' КБ</p>'
                     t=item.get('template')
                     if t:
                         base='/admin/order-preview?order='+escape(oid)+'&amp;item='+str(ix)
