@@ -810,4 +810,25 @@ if GENERATOR_JS:
                 print('GID generator self-test OK:',tid,side,len(img),flush=True)
     except Exception as exc:
         print('GID generator self-test FAILED:',type(exc).__name__,str(exc)[:300],flush=True)
+def tg_auto_connect():
+    if not BOT:return
+    try:
+        me=tg_call('getMe')
+        if str(me.get('username','')).lower()!='gidprintstudio_bot':
+            print('GID Telegram: token belongs to another bot; skipped',flush=True)
+            return
+        info=tg_call('getWebhookInfo')
+        if info.get('url') not in ('',TG_WEBHOOK):
+            print('GID Telegram: external webhook exists; skipped',flush=True)
+            return
+        tg_call('setWebhook',{'url':TG_WEBHOOK,'secret_token':tg_secret(),'allowed_updates':['message'],'max_connections':2})
+        tg_call('setMyCommands',{'commands':TG_COMMANDS})
+        tg_call('setMyDescription',{'description':'GID PRINT STUDIO — типография в Элисте. Каталог, цены, расчёт стоимости и оформление заказов на нашем сайте.'})
+        tg_call('setMyShortDescription',{'short_description':'GID PRINT STUDIO • Полиграфия в Элисте'})
+        print('GID Telegram: webhook and menu configured',flush=True)
+    except Exception as exc:
+        print('GID Telegram: setup failed:',type(exc).__name__,flush=True)
+
+if BOT:
+    threading.Thread(target=tg_auto_connect,daemon=True).start()
 ThreadingHTTPServer(('0.0.0.0',int(os.environ.get('PORT','10000'))),Handler).serve_forever()
