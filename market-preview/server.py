@@ -4,6 +4,7 @@ from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlsplit,parse_qs
 from http.cookies import SimpleCookie
 from PIL import Image,ImageOps
+import photo_storage as storage
 ROOT=Path(__file__).parent
 DATA=Path(os.getenv('DATA_DIR',str(ROOT/'data')))
 DATA.mkdir(parents=True,exist_ok=True)
@@ -37,6 +38,7 @@ def init():
   CREATE TABLE IF NOT EXISTS favorites(user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,listing_id INTEGER REFERENCES listings(id) ON DELETE CASCADE,PRIMARY KEY(user_id,listing_id));
   CREATE TABLE IF NOT EXISTS reports(id INTEGER PRIMARY KEY,user_id INTEGER REFERENCES users(id),listing_id INTEGER REFERENCES listings(id) ON DELETE CASCADE,reason TEXT NOT NULL,status TEXT DEFAULT 'open',created INTEGER NOT NULL,UNIQUE(user_id,listing_id));
   CREATE INDEX IF NOT EXISTS listing_filter ON listings(status,district,category,created);''')
+  storage.schema(c)
   if not c.execute("SELECT 1 FROM users WHERE role='admin'").fetchone():
    c.execute('INSERT INTO users(login,name,pass,role,created) VALUES(?,?,?,?,?)',('admin','Администратор',pw_hash(ADMIN_PASSWORD),'admin',int(time.time())))
 def safe_user(u):return {k:u[k] for k in ('id','login','name','role')} if u else None
@@ -70,11 +72,12 @@ def listing(c,r,private=False):
  return d
 class Handler(BaseHTTPRequestHandler):
  def log_message(self,fmt,*args):pass
- def answer(self,status,obj,ctype='application/json; charset=utf-8',cookie=None):
+ def answer(self,status,obj,ctype='application/json; charset=utf-8',cookie=None,attachment=None):
   raw=json.dumps(obj,ensure_ascii=False).encode() if ctype.startswith('application/json') else obj
   if isinstance(raw,str):raw=raw.encode()
   self.send_response(status);self.send_header('Content-Type',ctype);self.send_header('Content-Length',str(len(raw)));self.send_header('Cache-Control','no-store');self.send_header('X-Content-Type-Options','nosniff');self.send_header('X-Frame-Options','DENY');self.send_header('Referrer-Policy','same-origin');self.send_header('X-Robots-Tag','noindex, nofollow');self.send_header('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
   if cookie:self.send_header('Set-Cookie',cookie)
+  if attachment:self.send_header('Content-Disposition','attachment; filename="'+attachment+'"')
   self.end_headers()
   if self.command!='HEAD':self.wfile.write(raw)
  def error(self,status,msg):return self.answer(status,{'error':msg})
@@ -121,14 +124,18 @@ class Handler(BaseHTTPRequestHandler):
      if not r or ((r['status']!='active' or r['blocked']) and not priv):return self.error(404,'Объявление недоступно')
      d=listing(c,r,priv);d.pop('blocked',None);return self.answer(200,d)
     if re.fullmatch(r'/photo/\d+',p):
-     r=c.execute('SELECT p.data,l.status,l.user_id,u.blocked FROM photos p JOIN listings l ON l.id=p.listing_id JOIN users u ON u.id=l.user_id WHERE p.id=?',(int(p.rsplit('/',1)[1]),)).fetchone()
+     r=c.execute('SELECT p.data,p.provider,p.object_key,p.digest,l.status,l.user_id,u.blocked FROM photos p JOIN listings l ON l.id=p.listing_id JOIN users u ON u.id=l.user_id WHERE p.id=?',(int(p.rsplit('/',1)[1]),)).fetchone()
      if not r or ((r['status']!='active' or r['blocked']) and not (u and (u['id']==r['user_id'] or u['role']=='admin'))):return self.error(404,'Нет фото')
-     return self.answer(200,r['data'],'image/jpeg')
+     return self.answer(200,storage.read(r),'image/jpeg')
     if p in ('/api/mine','/api/favorites'):
      self.require(u)
      if p.endswith('mine'):rows=c.execute('SELECT * FROM listings WHERE user_id=? ORDER BY id DESC',(u['id'],)).fetchall()
      else:rows=c.execute("SELECT l.* FROM listings l JOIN favorites f ON f.listing_id=l.id JOIN users u ON u.id=l.user_id WHERE f.user_id=? AND l.status='active' AND u.blocked=0 ORDER BY l.id DESC",(u['id'],)).fetchall()
      return self.answer(200,{'items':[listing(c,r,p.endswith('mine')) for r in rows]})
+    if p=='/api/admin/storage':
+     self.require(u,True);return self.answer(200,storage.status(c))
+    if p=='/api/admin/storage/backup':
+     self.require(u,True);return self.answer(200,storage.backup(c),'application/octet-stream',attachment='gid-market-backup.sqlite3')
     if p=='/api/admin':
      self.require(u,True);rows=c.execute("SELECT l.*,u.name AS seller FROM listings l JOIN users u ON u.id=l.user_id ORDER BY CASE WHEN l.status='pending' THEN 0 ELSE 1 END,l.id DESC LIMIT 250").fetchall()
      return self.answer(200,{'items':[listing(c,r,True) for r in rows],'stats':dict(c.execute('SELECT status,count(*) FROM listings GROUP BY status').fetchall()),'users':[dict(r) for r in c.execute('SELECT id,login,name,role,blocked,created FROM users ORDER BY id DESC LIMIT 250')],'reports':[dict(r) for r in c.execute('SELECT r.*,l.title FROM reports r JOIN listings l ON l.id=r.listing_id ORDER BY r.id DESC LIMIT 250')]})
@@ -176,7 +183,9 @@ class Handler(BaseHTTPRequestHandler):
      photos=d.get('photos',[])
      if not isinstance(photos,list) or len(photos)>4:raise ValueError('Не более 4 фото')
      images=[decode_photo(x) for x in photos];lid=c.execute('INSERT INTO listings(user_id,title,category,district,locality,price,description,contact,created) VALUES(?,?,?,?,?,?,?,?,?)',(u['id'],title,cat,district,locality,price,desc,contact,now)).lastrowid
-     c.executemany('INSERT INTO photos(listing_id,data) VALUES(?,?)',[(lid,x) for x in images]);c.commit();return self.answer(201,{'id':lid,'status':'pending'})
+     provider=storage.active(c)
+     values=[(lid,*storage.write(provider,x)) for x in images]
+     c.executemany('INSERT INTO photos(listing_id,data,provider,object_key,size,digest) VALUES(?,?,?,?,?,?)',values);c.commit();return self.answer(201,{'id':lid,'status':'pending'})
     if p=='/api/favorite':
      lid=int(d['id']);row=c.execute("SELECT 1 FROM listings l JOIN users u ON u.id=l.user_id WHERE l.id=? AND l.status='active' AND u.blocked=0",(lid,)).fetchone()
      if not row:return self.error(404,'Нет объявления')
@@ -191,6 +200,11 @@ class Handler(BaseHTTPRequestHandler):
      lid=int(d['id']);reason=field(d,'reason',3,500)
      if not c.execute("SELECT 1 FROM listings WHERE id=? AND status='active'",(lid,)).fetchone():return self.error(404,'Нет объявления')
      c.execute('INSERT OR IGNORE INTO reports(user_id,listing_id,reason,created) VALUES(?,?,?,?)',(u['id'],lid,reason,now));c.commit();return self.answer(200,{'ok':True})
+    if p in ('/api/admin/storage/switch','/api/admin/storage/migrate'):
+     self.require(u,True);target=field(d,'target',1,80)
+     if p.endswith('/switch'):
+      storage.switch(c,target);c.commit();return self.answer(200,storage.status(c))
+     result=storage.migrate(c,target);c.commit();return self.answer(200,result)
     if p.startswith('/api/admin/'):
      self.require(u,True);lid=int(d['id'])
      if p=='/api/admin/moderate':
