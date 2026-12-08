@@ -6,6 +6,7 @@ from http.cookies import SimpleCookie
 from PIL import Image,ImageOps
 import photo_storage as storage
 import mana_auth as auth
+import mana_vk as vk
 ROOT=Path(__file__).parent
 DATA=Path(os.getenv('DATA_DIR',str(ROOT/'data')))
 DATA.mkdir(parents=True,exist_ok=True)
@@ -162,6 +163,7 @@ class Handler(BaseHTTPRequestHandler):
   except (ValueError,TypeError):return self.error(400,'Некорректный запрос')
   except Exception as e:print(type(e).__name__,flush=True);return self.error(500,'Ошибка сервера')
  def do_POST(self):
+  if urlsplit(self.path).path=='/api/vk/webhook':return vk.callback(self)
   try:
    p=urlsplit(self.path).path
    if self.headers.get('X-GID-Request')!='1' or not self.headers.get('Content-Type','').startswith('application/json'):return self.error(403,'Недопустимый запрос')
