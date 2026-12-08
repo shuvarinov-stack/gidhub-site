@@ -80,7 +80,7 @@ def status(c):
  rows=[]
  for pid in ids:
   p=configs.get(pid)
-  rows.append({'id':pid,'name':'SQLite (тестовая)' if pid=='local' else ('S3 · профиль '+p['slot'] if p else 'Прежний S3 (нужны настройки)'), 'configured':pid=='local' or bool(p),**counts.get(pid,{'count':0,'bytes':0})})
+  rows.append({'id':pid,'name':'SQLite (временная)' if pid=='local' else ('S3 · профиль '+p['slot'] if p else 'Прежний S3 (нужны настройки)'), 'configured':pid=='local' or bool(p),**counts.get(pid,{'count':0,'bytes':0})})
  return {'active':active(c),'profiles':rows,'total_count':sum(x['count'] for x in rows),'total_bytes':sum(x['bytes'] for x in rows),'backup_limit':MAX_BACKUP}
 
 def switch(c,pid):

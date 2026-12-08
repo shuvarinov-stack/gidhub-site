@@ -13,7 +13,6 @@ DB=DATA/'market.sqlite3'
 SECURE=os.getenv('COOKIE_SECURE','0')=='1'
 HOST=os.getenv('HOST','127.0.0.1')
 PORT=int(os.getenv('PORT','8080'))
-PREVIEW=os.getenv('PREVIEW_PASSWORD','')
 ADMIN_PASSWORD=os.getenv('ADMIN_PASSWORD','')
 DISTRICTS=['Элиста','Городовиковский','Ики-Бурульский','Кетченеровский','Лаганский','Малодербетовский','Октябрьский','Приютненский','Сарпинский','Целинный','Черноземельский','Юстинский','Яшалтинский','Яшкульский']
 CATS=['Транспорт','Недвижимость','Работа','Услуги','Электроника','Дом и сад','Одежда и обувь','Детские товары','Животные и хозяйство','Стройматериалы','Хобби и спорт','Прочее']
@@ -29,7 +28,7 @@ def pw_hash(p,s=None):
 def pw_ok(p,h):
  return hmac.compare_digest(pw_hash(p,h.split(':')[0]),h)
 def init():
- if len(PREVIEW)<16 or len(ADMIN_PASSWORD)<12:raise RuntimeError('Set secure preview and admin credentials in hosting environment')
+ if len(ADMIN_PASSWORD)<12:raise RuntimeError('Set secure admin credentials in hosting environment')
  with connect() as c:
   c.executescript('''PRAGMA journal_mode=WAL;
   CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,login TEXT UNIQUE NOT NULL,name TEXT NOT NULL,pass TEXT NOT NULL,role TEXT NOT NULL DEFAULT 'user',blocked INTEGER NOT NULL DEFAULT 0,created INTEGER NOT NULL);
@@ -83,10 +82,6 @@ class Handler(BaseHTTPRequestHandler):
   self.end_headers()
   if self.command!='HEAD':self.wfile.write(raw)
  def error(self,status,msg):return self.answer(status,{'error':msg})
- def preview(self):
-  expected='Basic '+base64.b64encode(('preview:'+PREVIEW).encode()).decode()
-  if PREVIEW and hmac.compare_digest(self.headers.get('Authorization',''),expected):return True
-  self.send_response(401);self.send_header('WWW-Authenticate','Basic realm="GID MARKET private preview"');self.send_header('Cache-Control','no-store');self.send_header('Content-Length','0');self.end_headers();return False
  def user(self,c):
   try:
    ck=SimpleCookie(self.headers.get('Cookie',''));token=ck['gid_market_session'].value
@@ -106,12 +101,11 @@ class Handler(BaseHTTPRequestHandler):
   if admin and u['role']!='admin':raise PermissionError('Нет доступа')
  def do_HEAD(self):
   if urlsplit(self.path).path in ('/','/health'):return self.answer(200,{'ok':True})
-  if self.preview():return self.answer(200,{'ok':True})
+  return self.error(404,'Страница не найдена')
  def do_GET(self):
   try:
    url=urlsplit(self.path);p=url.path;q=parse_qs(url.query)
-   if p=='/health':return self.answer(200,{'ok':True,'mode':'private-preview'})
-   if not self.preview():return
+   if p=='/health':return self.answer(200,{'ok':True,'mode':'public'})
    if p in ('/','/admin','/app.js','/style.css'):
     f={'/':'index.html','/admin':'index.html','/app.js':'app.js','/style.css':'style.css'}[p];ct={'index.html':'text/html','app.js':'application/javascript','style.css':'text/css'}[f];return self.answer(200,(ROOT/f).read_bytes(),ct+'; charset=utf-8')
    with connect() as c:
@@ -168,7 +162,6 @@ class Handler(BaseHTTPRequestHandler):
   except (ValueError,TypeError):return self.error(400,'Некорректный запрос')
   except Exception as e:print(type(e).__name__,flush=True);return self.error(500,'Ошибка сервера')
  def do_POST(self):
-  if not self.preview():return
   try:
    p=urlsplit(self.path).path
    if self.headers.get('X-GID-Request')!='1' or not self.headers.get('Content-Type','').startswith('application/json'):return self.error(403,'Недопустимый запрос')
@@ -293,4 +286,4 @@ class Handler(BaseHTTPRequestHandler):
   except (ValueError,KeyError,TypeError) as e:return self.error(400,str(e) if isinstance(e,ValueError) else 'Проверьте данные')
   except Exception as e:print(type(e).__name__,flush=True);return self.error(500,'Ошибка сервера')
 if __name__=='__main__':
- init();print('MANA private preview ready',flush=True);ThreadingHTTPServer((HOST,PORT),Handler).serve_forever()
+ init();print('MANA public access ready',flush=True);ThreadingHTTPServer((HOST,PORT),Handler).serve_forever()
