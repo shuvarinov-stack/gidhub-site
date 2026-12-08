@@ -651,6 +651,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path=='/api/template-preview':return self.image_preview(True)
         if urlsplit(self.path).path=='/pay':return self.customer_payment(True)
         if self.path=='/api/telegram/webhook':return tg_webhook(self)
+        if self.path=='/api/vk/webhook':return vk_webhook(self)
         if self.path=='/api/yookassa/webhook':return self.yk_webhook()
         if not self.auth():return
         if self.path=='/admin/telegram':return tg_admin_activate(self)
@@ -810,6 +811,74 @@ if GENERATOR_JS:
                 print('GID generator self-test OK:',tid,side,len(img),flush=True)
     except Exception as exc:
         print('GID generator self-test FAILED:',type(exc).__name__,str(exc)[:300],flush=True)
+
+# VK community integration. Disabled until the owner configures all four variables.
+VK_TOKEN=os.environ.get('VK_GROUP_TOKEN','').strip()
+VK_GROUP=os.environ.get('VK_GROUP_ID','').strip()
+VK_CONFIRM=os.environ.get('VK_CONFIRMATION_CODE','').strip()
+VK_SECRET=os.environ.get('VK_CALLBACK_SECRET','').strip()
+VK_VERSION='5.199'
+
+def vk_enabled():
+    return bool(VK_TOKEN and VK_GROUP.isdigit() and VK_CONFIRM and len(VK_SECRET)>=24)
+
+def vk_send(peer,message,event_id):
+    import hashlib
+    from urllib.parse import urlencode
+    rid=int.from_bytes(hashlib.sha256((VK_GROUP+':'+event_id).encode()).digest()[:4],'big')%2147483647+1
+    req=urllib.request.Request('https://api.vk.com/method/messages.send',data=urlencode({'access_token':VK_TOKEN,'v':VK_VERSION,'peer_id':peer,'random_id':rid,'message':message}).encode(),headers={'Content-Type':'application/x-www-form-urlencoded'})
+    with urllib.request.urlopen(req,timeout=6) as resp:
+        result=json.load(resp)
+    if 'error' in result or 'response' not in result:raise RuntimeError('VK messages.send failed')
+
+def vk_message(text):
+    text=text.strip().lower()
+    if text in ('каталог','цены','прайс','прайс-лист','/catalog','1'):
+        try:
+            catalog=json.loads(base64.b64decode(github()['content']))
+            lines=['Каталог GID PRINT STUDIO · цены за единицу']
+            for p in catalog[:25]:
+                line=str(p['name'])[:100]+' — '+str(p['price'])+' ₽'
+                if len('\n'.join(lines))+len(line)>2700:break
+                lines.append(line)
+            lines.append('Каталог: '+TG_SHOP+'#catalog')
+            return '\n'.join(lines)
+        except Exception:return 'Актуальный каталог: '+TG_SHOP+'#catalog'
+    if text in ('заказать','заказ','оформить заказ','/order','2'):
+        return 'Выберите изделие, количество и макет, затем оформите заказ на сайте: '+TG_SHOP+'#catalog\nВаш заказ попадёт в единую систему GID. Оплата согласовывается с типографией.'
+    if text in ('рассчитать','калькулятор','3'):
+        return 'Рассчитать стоимость: '+TG_SHOP+'#calc'
+    if text in ('помощь','как заказать','/help','4'):
+        return 'Выберите товар и макет, добавьте в корзину, укажите контактные данные и отправьте заказ. Фото и макеты загружайте через сайт: '+TG_SHOP+'\nНе отправляйте личные документы в сообщения сообщества.'
+    return 'Добро пожаловать в GID PRINT STUDIO! Типография в Элисте.\n\n1 — Каталог и цены\n2 — Оформить заказ\n3 — Рассчитать стоимость\n4 — Как заказать\n\nСайт: '+TG_SHOP
+
+def vk_webhook(handler):
+    if not vk_enabled():return handler.send(503,'Not configured','text/plain')
+    try:
+        n=int(handler.headers.get('Content-Length','0'))
+        if not 0<n<=256*1024:return handler.send(400,'Invalid request','text/plain')
+        event=json.loads(handler.rfile.read(n))
+        if not isinstance(event,dict):return handler.send(400,'Invalid request','text/plain')
+        if str(event.get('group_id',''))!=VK_GROUP:return handler.send(403,'Forbidden','text/plain')
+        if not hmac.compare_digest(str(event.get('secret','')).encode(),VK_SECRET.encode()):return handler.send(403,'Forbidden','text/plain')
+        if event.get('type')=='confirmation':return handler.send(200,VK_CONFIRM,'text/plain')
+        if event.get('type')!='message_new':return handler.send(200,'ok','text/plain')
+        obj=event.get('object') or {}
+        msg=obj.get('message') or {}
+        peer=msg.get('peer_id')
+        if type(peer)!=int or not 0<peer<2000000000 or msg.get('from_id')!=peer or msg.get('out'):
+            return handler.send(200,'ok','text/plain')
+        eid=str(event.get('event_id') or (str(peer)+':'+str(msg.get('conversation_message_id') or msg.get('id') or '')))
+        if not eid or len(eid)>200:return handler.send(400,'Invalid request','text/plain')
+    except (ValueError,TypeError,AttributeError):return handler.send(400,'Invalid request','text/plain')
+    try:
+        vk_send(peer,vk_message(str(msg.get('text') or '')),eid)
+    except Exception:
+        print('GID VK: reply failed',flush=True)
+        return handler.send(503,'Retry','text/plain')
+    return handler.send(200,'ok','text/plain')
+
+
 def tg_auto_connect():
     if not BOT:return
     try:
