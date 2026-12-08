@@ -60,7 +60,7 @@ def publication_schema(c):
  c.execute("CREATE TABLE IF NOT EXISTS mana_vk_posts(listing_id INTEGER PRIMARY KEY REFERENCES listings(id) ON DELETE CASCADE,post_id INTEGER NOT NULL DEFAULT 0,state TEXT NOT NULL,created INTEGER NOT NULL,photo_count INTEGER NOT NULL DEFAULT 0)")
 def publication_status(c,lid):
  row=c.execute('SELECT post_id,state,photo_count FROM mana_vk_posts WHERE listing_id=?',(lid,)).fetchone()
- return {'ready':bool(GROUP=='238336738' and TOKEN),'state':row['state'] if row else 'new','url':('https://vk.ru/wall-'+GROUP+'_'+str(row['post_id'])) if row and row['post_id'] else None,'photo_count':row['photo_count'] if row else 0}
+ return {'ready':bool(GROUP=='238336738' and TOKEN),'photo_key_configured':bool(os.getenv('MANA_VK_WALL_USER_TOKEN','').strip()),'state':row['state'] if row else 'new','url':('https://vk.ru/wall-'+GROUP+'_'+str(row['post_id'])) if row and row['post_id'] else None,'photo_count':row['photo_count'] if row else 0}
 def upload_photo(data,token):
  response=api('photos.getWallUploadServer',{'group_id':GROUP},token)
  url=response['upload_url'];u=urlsplit(url)
@@ -78,7 +78,7 @@ def upload_photo(data,token):
  return 'photo'+str(int(photo['owner_id']))+'_'+str(int(photo['id']))+('_'+str(photo['access_key']) if photo.get('access_key') else '')
 def publish(c,lid,with_photos,read_photo):
  if GROUP!='238336738' or not TOKEN:raise ValueError('Ключ сообщества MANA не подключён')
- token=os.getenv('MANA_VK_WALL_USER_TOKEN','') or TOKEN
+ token=os.getenv('MANA_VK_WALL_USER_TOKEN','').strip()
  c.execute('BEGIN IMMEDIATE')
  row=c.execute("SELECT l.* FROM listings l JOIN users u ON u.id=l.user_id WHERE l.id=? AND l.status='active' AND u.blocked=0",(lid,)).fetchone()
  if not row:raise ValueError('Сначала одобрите объявление')
@@ -88,6 +88,9 @@ def publish(c,lid,with_photos,read_photo):
  photos=c.execute('SELECT * FROM photos WHERE listing_id=? ORDER BY id LIMIT 4',(lid,)).fetchall() if with_photos else []
  c.execute("INSERT OR REPLACE INTO mana_vk_posts VALUES(?,0,'sending',?,0)",(lid,int(time.time())));c.commit()
  attachments=[]
+ if photos and not token:
+  c.execute("UPDATE mana_vk_posts SET state='failed' WHERE listing_id=?",(lid,));c.commit()
+  raise ValueError('Для загрузки фото нужен пользовательский ключ VK с правом photos. Можно опубликовать текст и ссылку или прикрепить фото вручную.')
  try:
   for photo in photos:attachments.append(upload_photo(read_photo(photo),token))
  except Exception as ex:
@@ -100,7 +103,7 @@ def publish(c,lid,with_photos,read_photo):
  try:
   params={'owner_id':-int(GROUP),'from_group':1,'message':message,'guid':guid}
   if attachments:params['attachments']=','.join(attachments)
-  response=api('wall.post',params,token)
+  response=api('wall.post',params,TOKEN)
   post_id=int(response['post_id'])
   if post_id<=0:raise RuntimeError('Invalid post ID')
  except VKError as ex:
