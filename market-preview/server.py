@@ -1,0 +1,216 @@
+import os,json,sqlite3,secrets,hashlib,hmac,base64,time,re,io,threading
+from pathlib import Path
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+from urllib.parse import urlsplit,parse_qs
+from http.cookies import SimpleCookie
+from PIL import Image,ImageOps
+ROOT=Path(__file__).parent
+DATA=Path(os.getenv('DATA_DIR',str(ROOT/'data')))
+DATA.mkdir(parents=True,exist_ok=True)
+DB=DATA/'market.sqlite3'
+SECURE=os.getenv('COOKIE_SECURE','0')=='1'
+HOST=os.getenv('HOST','127.0.0.1')
+PORT=int(os.getenv('PORT','8080'))
+PREVIEW=os.getenv('PREVIEW_PASSWORD','')
+ADMIN_PASSWORD=os.getenv('ADMIN_PASSWORD','')
+DISTRICTS=['Элиста','Городовиковский','Ики-Бурульский','Кетченеровский','Лаганский','Малодербетовский','Октябрьский','Приютненский','Сарпинский','Целинный','Черноземельский','Юстинский','Яшалтинский','Яшкульский']
+CATS=['Транспорт','Недвижимость','Работа','Услуги','Электроника','Дом и сад','Одежда и обувь','Детские товары','Животные и хозяйство','Стройматериалы','Хобби и спорт','Прочее']
+Image.MAX_IMAGE_PIXELS=25_000_000
+def connect():
+ c=sqlite3.connect(DB,timeout=15)
+ c.row_factory=sqlite3.Row
+ c.execute('PRAGMA foreign_keys=ON')
+ return c
+def pw_hash(p,s=None):
+ s=s or secrets.token_hex(16)
+ return s+':'+hashlib.pbkdf2_hmac('sha256',p.encode(),bytes.fromhex(s),600000).hex()
+def pw_ok(p,h):
+ return hmac.compare_digest(pw_hash(p,h.split(':')[0]),h)
+def init():
+ if len(PREVIEW)<16 or len(ADMIN_PASSWORD)<12:raise RuntimeError('Set secure preview and admin credentials in hosting environment')
+ with connect() as c:
+  c.executescript('''PRAGMA journal_mode=WAL;
+  CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,login TEXT UNIQUE NOT NULL,name TEXT NOT NULL,pass TEXT NOT NULL,role TEXT NOT NULL DEFAULT 'user',blocked INTEGER NOT NULL DEFAULT 0,created INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,expiry INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS listings(id INTEGER PRIMARY KEY,user_id INTEGER REFERENCES users(id),title TEXT NOT NULL,category TEXT NOT NULL,district TEXT NOT NULL,locality TEXT NOT NULL,price INTEGER NOT NULL,description TEXT NOT NULL,contact TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'pending',created INTEGER NOT NULL,reason TEXT NOT NULL DEFAULT '');
+  CREATE TABLE IF NOT EXISTS photos(id INTEGER PRIMARY KEY,listing_id INTEGER REFERENCES listings(id) ON DELETE CASCADE,data BLOB NOT NULL);
+  CREATE TABLE IF NOT EXISTS favorites(user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,listing_id INTEGER REFERENCES listings(id) ON DELETE CASCADE,PRIMARY KEY(user_id,listing_id));
+  CREATE TABLE IF NOT EXISTS reports(id INTEGER PRIMARY KEY,user_id INTEGER REFERENCES users(id),listing_id INTEGER REFERENCES listings(id) ON DELETE CASCADE,reason TEXT NOT NULL,status TEXT DEFAULT 'open',created INTEGER NOT NULL,UNIQUE(user_id,listing_id));
+  CREATE INDEX IF NOT EXISTS listing_filter ON listings(status,district,category,created);''')
+  if not c.execute("SELECT 1 FROM users WHERE role='admin'").fetchone():
+   c.execute('INSERT INTO users(login,name,pass,role,created) VALUES(?,?,?,?,?)',('admin','Администратор',pw_hash(ADMIN_PASSWORD),'admin',int(time.time())))
+def safe_user(u):return {k:u[k] for k in ('id','login','name','role')} if u else None
+LIMIT={};LOCK=threading.Lock()
+def throttle(key,n=12,period=600):
+ now=time.time()
+ with LOCK:
+  if len(LIMIT)>5000:
+   for k in list(LIMIT):
+    if not LIMIT[k] or LIMIT[k][-1]<now-600:LIMIT.pop(k,None)
+  a=[t for t in LIMIT.get(key,[]) if t>now-period]
+  if len(a)>=n:return False
+  LIMIT[key]=a+[now]
+  return True
+def field(d,k,lo,hi):
+ v=d.get(k,'')
+ if not isinstance(v,str) or not lo<=len(v.strip())<=hi:raise ValueError('Проверьте поле: '+k)
+ return v.strip()
+def decode_photo(s):
+ if not isinstance(s,str) or len(s)>7_000_000:raise ValueError('Фото слишком большое')
+ try:
+  raw=base64.b64decode(s.split(',',1)[-1],validate=True)
+  if len(raw)>5_000_000:raise ValueError()
+  with Image.open(io.BytesIO(raw)) as im:
+   if im.format not in ('JPEG','PNG','WEBP') or im.width*im.height>20_000_000:raise ValueError()
+   im=ImageOps.exif_transpose(im).convert('RGB');im.thumbnail((1200,1200));out=io.BytesIO();im.save(out,'JPEG',quality=85,optimize=True);return out.getvalue()
+ except Exception:raise ValueError('Допустимы JPG, PNG, WEBP до 5 МБ')
+def listing(c,r,private=False):
+ d=dict(r);d['photos']=[x[0] for x in c.execute('SELECT id FROM photos WHERE listing_id=? ORDER BY id',(r['id'],))]
+ if not private:d.pop('reason',None)
+ return d
+class Handler(BaseHTTPRequestHandler):
+ def log_message(self,fmt,*args):pass
+ def answer(self,status,obj,ctype='application/json; charset=utf-8',cookie=None):
+  raw=json.dumps(obj,ensure_ascii=False).encode() if ctype.startswith('application/json') else obj
+  if isinstance(raw,str):raw=raw.encode()
+  self.send_response(status);self.send_header('Content-Type',ctype);self.send_header('Content-Length',str(len(raw)));self.send_header('Cache-Control','no-store');self.send_header('X-Content-Type-Options','nosniff');self.send_header('X-Frame-Options','DENY');self.send_header('Referrer-Policy','same-origin');self.send_header('X-Robots-Tag','noindex, nofollow');self.send_header('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+  if cookie:self.send_header('Set-Cookie',cookie)
+  self.end_headers()
+  if self.command!='HEAD':self.wfile.write(raw)
+ def error(self,status,msg):return self.answer(status,{'error':msg})
+ def preview(self):
+  expected='Basic '+base64.b64encode(('preview:'+PREVIEW).encode()).decode()
+  if PREVIEW and hmac.compare_digest(self.headers.get('Authorization',''),expected):return True
+  self.send_response(401);self.send_header('WWW-Authenticate','Basic realm="GID MARKET private preview"');self.send_header('Cache-Control','no-store');self.send_header('Content-Length','0');self.end_headers();return False
+ def user(self,c):
+  try:
+   ck=SimpleCookie(self.headers.get('Cookie',''));token=ck['gid_market_session'].value
+   if not re.fullmatch('[a-f0-9]{64}',token):return None
+   return c.execute('SELECT u.* FROM users u JOIN sessions s ON s.user_id=u.id WHERE s.token=? AND s.expiry>? AND u.blocked=0',(hashlib.sha256(token.encode()).hexdigest(),int(time.time()))).fetchone()
+  except (KeyError,ValueError):return None
+ def cookie(self,token,age=604800):return 'gid_market_session='+token+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+str(age)+('; Secure' if SECURE else '')
+ def require(self,u,admin=False):
+  if not u:raise PermissionError('Войдите в аккаунт')
+  if admin and u['role']!='admin':raise PermissionError('Нет доступа')
+ def do_HEAD(self):
+  if urlsplit(self.path).path in ('/','/health'):return self.answer(200,{'ok':True})
+  if self.preview():return self.answer(200,{'ok':True})
+ def do_GET(self):
+  try:
+   url=urlsplit(self.path);p=url.path;q=parse_qs(url.query)
+   if p=='/health':return self.answer(200,{'ok':True,'mode':'private-preview'})
+   if not self.preview():return
+   if p in ('/','/admin','/app.js','/style.css'):
+    f={'/':'index.html','/admin':'index.html','/app.js':'app.js','/style.css':'style.css'}[p];ct={'index.html':'text/html','app.js':'application/javascript','style.css':'text/css'}[f];return self.answer(200,(ROOT/f).read_bytes(),ct+'; charset=utf-8')
+   with connect() as c:
+    u=self.user(c)
+    if p=='/api/meta':return self.answer(200,{'districts':DISTRICTS,'categories':CATS,'user':safe_user(u)})
+    if p=='/api/listings':
+     where=["l.status='active'","u.blocked=0"];args=[]
+     for k in ('district','category'):
+      if q.get(k,[''])[0]:where.append('l.'+k+'=?');args.append(q[k][0])
+     if q.get('q',[''])[0]:
+      search=q['q'][0][:120].casefold();where.append('(instr(gid_fold(l.title),?)>0 OR instr(gid_fold(l.description),?)>0 OR instr(gid_fold(l.locality),?)>0)');args.extend([search]*3)
+     for k,op in [('min','>='),('max','<=')]:
+      if q.get(k,[''])[0]:where.append('l.price'+op+'?');args.append(int(q[k][0]))
+     sort={'new':'l.created DESC,l.id DESC','cheap':'l.price ASC,l.id DESC','expensive':'l.price DESC,l.id DESC'}.get(q.get('sort',['new'])[0],'l.created DESC,l.id DESC')
+     c.create_function('gid_fold',1,lambda x:x.casefold());page=max(1,min(10000,int(q.get('page',['1'])[0])));sql=' FROM listings l JOIN users u ON u.id=l.user_id WHERE '+' AND '.join(where)
+     count=c.execute('SELECT count(*)'+sql,args).fetchone()[0];rows=c.execute('SELECT l.id,l.title,l.category,l.district,l.locality,l.price,l.created,l.status,u.name AS seller'+sql+' ORDER BY '+sort+' LIMIT 24 OFFSET ?',args+[(page-1)*24]).fetchall();return self.answer(200,{'items':[listing(c,r) for r in rows],'count':count,'page':page})
+    if re.fullmatch(r'/api/listing/\d+',p):
+     r=c.execute('SELECT l.*,u.name AS seller,u.blocked FROM listings l JOIN users u ON u.id=l.user_id WHERE l.id=?',(int(p.rsplit('/',1)[1]),)).fetchone();priv=bool(r and u and (u['id']==r['user_id'] or u['role']=='admin'))
+     if not r or ((r['status']!='active' or r['blocked']) and not priv):return self.error(404,'Объявление недоступно')
+     d=listing(c,r,priv);d.pop('blocked',None);return self.answer(200,d)
+    if re.fullmatch(r'/photo/\d+',p):
+     r=c.execute('SELECT p.data,l.status,l.user_id,u.blocked FROM photos p JOIN listings l ON l.id=p.listing_id JOIN users u ON u.id=l.user_id WHERE p.id=?',(int(p.rsplit('/',1)[1]),)).fetchone()
+     if not r or ((r['status']!='active' or r['blocked']) and not (u and (u['id']==r['user_id'] or u['role']=='admin'))):return self.error(404,'Нет фото')
+     return self.answer(200,r['data'],'image/jpeg')
+    if p in ('/api/mine','/api/favorites'):
+     self.require(u)
+     if p.endswith('mine'):rows=c.execute('SELECT * FROM listings WHERE user_id=? ORDER BY id DESC',(u['id'],)).fetchall()
+     else:rows=c.execute("SELECT l.* FROM listings l JOIN favorites f ON f.listing_id=l.id JOIN users u ON u.id=l.user_id WHERE f.user_id=? AND l.status='active' AND u.blocked=0 ORDER BY l.id DESC",(u['id'],)).fetchall()
+     return self.answer(200,{'items':[listing(c,r,p.endswith('mine')) for r in rows]})
+    if p=='/api/admin':
+     self.require(u,True);rows=c.execute("SELECT l.*,u.name AS seller FROM listings l JOIN users u ON u.id=l.user_id ORDER BY CASE WHEN l.status='pending' THEN 0 ELSE 1 END,l.id DESC LIMIT 250").fetchall()
+     return self.answer(200,{'items':[listing(c,r,True) for r in rows],'stats':dict(c.execute('SELECT status,count(*) FROM listings GROUP BY status').fetchall()),'users':[dict(r) for r in c.execute('SELECT id,login,name,role,blocked,created FROM users ORDER BY id DESC LIMIT 250')],'reports':[dict(r) for r in c.execute('SELECT r.*,l.title FROM reports r JOIN listings l ON l.id=r.listing_id ORDER BY r.id DESC LIMIT 250')]})
+   return self.error(404,'Страница не найдена')
+  except PermissionError as e:return self.error(403,str(e))
+  except (ValueError,TypeError):return self.error(400,'Некорректный запрос')
+  except Exception as e:print(type(e).__name__,flush=True);return self.error(500,'Ошибка сервера')
+ def do_POST(self):
+  if not self.preview():return
+  try:
+   p=urlsplit(self.path).path
+   if self.headers.get('X-GID-Request')!='1' or not self.headers.get('Content-Type','').startswith('application/json'):return self.error(403,'Недопустимый запрос')
+   origin=self.headers.get('Origin');host=self.headers.get('Host','');allowed=os.getenv('PUBLIC_ORIGIN','')
+   if origin and origin not in (allowed,'http://'+host,'https://'+host):return self.error(403,'Недопустимый источник')
+   n=int(self.headers.get('Content-Length','0'))
+   if not 0<n<=28_000_000:return self.error(413,'Слишком большой запрос')
+   d=json.loads(self.rfile.read(n))
+   if not isinstance(d,dict):raise ValueError('Неверный формат')
+   with connect() as c:
+    u=self.user(c);now=int(time.time())
+    if p in ('/api/login','/api/register'):
+     login=field(d,'login',3,40).lower();password=field(d,'password',1,128)
+     if not throttle(('auth',self.client_address[0],login),8):return self.error(429,'Слишком много попыток')
+     if not re.fullmatch('[a-z0-9_.-]{3,40}',login):raise ValueError('Логин: латинские буквы, цифры, точка, дефис')
+     if p.endswith('register'):
+      if not throttle(('register',self.client_address[0]),15):return self.error(429,'Слишком много регистраций')
+      if len(password)<10:raise ValueError('Пароль не короче 10 символов')
+      name=field(d,'name',2,60)
+      try:uid=c.execute('INSERT INTO users(login,name,pass,created) VALUES(?,?,?,?)',(login,name,pw_hash(password),now)).lastrowid
+      except sqlite3.IntegrityError:return self.error(409,'Логин уже занят')
+      u=c.execute('SELECT * FROM users WHERE id=?',(uid,)).fetchone()
+     else:
+      u=c.execute('SELECT * FROM users WHERE login=?',(login,)).fetchone()
+      if not u or u['blocked'] or not pw_ok(password,u['pass']):return self.error(401,'Неверный логин или пароль')
+     token=secrets.token_hex(32);c.execute('DELETE FROM sessions WHERE expiry<?',(now,));c.execute('INSERT INTO sessions VALUES(?,?,?)',(hashlib.sha256(token.encode()).hexdigest(),u['id'],now+604800));c.commit();return self.answer(200,{'user':safe_user(u)},cookie=self.cookie(token))
+    if p=='/api/logout':
+     try:token=SimpleCookie(self.headers.get('Cookie',''))['gid_market_session'].value;c.execute('DELETE FROM sessions WHERE token=?',(hashlib.sha256(token.encode()).hexdigest(),))
+     except KeyError:pass
+     c.commit();return self.answer(200,{'ok':True},cookie=self.cookie('',0))
+    self.require(u)
+    if p=='/api/listings':
+     if not throttle(('post',u['id']),15):return self.error(429,'Слишком много объявлений')
+     title=field(d,'title',5,100);cat=field(d,'category',1,80);district=field(d,'district',1,80);locality=field(d,'locality',2,80);desc=field(d,'description',10,3000);contact=field(d,'contact',3,120);price=d.get('price')
+     if cat not in CATS or district not in DISTRICTS or type(price)!=int or not 0<=price<=1_000_000_000 or d.get('consent') is not True:raise ValueError('Проверьте цену, район, категорию и согласие на публикацию контакта')
+     photos=d.get('photos',[])
+     if not isinstance(photos,list) or len(photos)>4:raise ValueError('Не более 4 фото')
+     images=[decode_photo(x) for x in photos];lid=c.execute('INSERT INTO listings(user_id,title,category,district,locality,price,description,contact,created) VALUES(?,?,?,?,?,?,?,?,?)',(u['id'],title,cat,district,locality,price,desc,contact,now)).lastrowid
+     c.executemany('INSERT INTO photos(listing_id,data) VALUES(?,?)',[(lid,x) for x in images]);c.commit();return self.answer(201,{'id':lid,'status':'pending'})
+    if p=='/api/favorite':
+     lid=int(d['id']);row=c.execute("SELECT 1 FROM listings l JOIN users u ON u.id=l.user_id WHERE l.id=? AND l.status='active' AND u.blocked=0",(lid,)).fetchone()
+     if not row:return self.error(404,'Нет объявления')
+     if c.execute('DELETE FROM favorites WHERE user_id=? AND listing_id=?',(u['id'],lid)).rowcount:active=False
+     else:c.execute('INSERT INTO favorites VALUES(?,?)',(u['id'],lid));active=True
+     c.commit();return self.answer(200,{'favorite':active})
+    if p=='/api/archive':
+     lid=int(d['id']);res=c.execute("UPDATE listings SET status='archived' WHERE id=? AND user_id=?",(lid,u['id']))
+     if not res.rowcount:return self.error(404,'Нет объявления')
+     c.commit();return self.answer(200,{'ok':True})
+    if p=='/api/report':
+     lid=int(d['id']);reason=field(d,'reason',3,500)
+     if not c.execute("SELECT 1 FROM listings WHERE id=? AND status='active'",(lid,)).fetchone():return self.error(404,'Нет объявления')
+     c.execute('INSERT OR IGNORE INTO reports(user_id,listing_id,reason,created) VALUES(?,?,?,?)',(u['id'],lid,reason,now));c.commit();return self.answer(200,{'ok':True})
+    if p.startswith('/api/admin/'):
+     self.require(u,True);lid=int(d['id'])
+     if p=='/api/admin/moderate':
+      status=d.get('status');reason=field(d,'reason',0,500)
+      if status not in ('active','rejected','archived','pending'):raise ValueError('Неверный статус')
+      c.execute('UPDATE listings SET status=?,reason=? WHERE id=?',(status,reason,lid))
+     elif p=='/api/admin/block':
+      if type(d.get('blocked'))!=bool:raise ValueError('Неверный статус')
+      c.execute("UPDATE users SET blocked=? WHERE id=? AND role!='admin'",(int(d['blocked']),lid))
+     elif p=='/api/admin/report':c.execute("UPDATE reports SET status='closed' WHERE id=?",(lid,))
+     elif p=='/api/admin/delete':c.execute('DELETE FROM listings WHERE id=?',(lid,))
+     else:return self.error(404,'Не найдено')
+     c.commit();return self.answer(200,{'ok':True})
+    if p=='/api/password':
+     old=field(d,'old',1,128);new=field(d,'new',12,128)
+     if not pw_ok(old,u['pass']):return self.error(401,'Неверный текущий пароль')
+     c.execute('UPDATE users SET pass=? WHERE id=?',(pw_hash(new),u['id']));c.execute('DELETE FROM sessions WHERE user_id=?',(u['id'],));c.commit();return self.answer(200,{'ok':True},cookie=self.cookie('',0))
+    return self.error(404,'Не найдено')
+  except PermissionError as e:return self.error(403,str(e))
+  except (ValueError,KeyError,TypeError) as e:return self.error(400,str(e) if isinstance(e,ValueError) else 'Проверьте данные')
+  except Exception as e:print(type(e).__name__,flush=True);return self.error(500,'Ошибка сервера')
+if __name__=='__main__':
+ init();print('GID MARKET private preview ready',flush=True);ThreadingHTTPServer((HOST,PORT),Handler).serve_forever()
