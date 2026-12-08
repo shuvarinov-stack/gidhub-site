@@ -41,6 +41,7 @@ def init():
   CREATE INDEX IF NOT EXISTS listing_filter ON listings(status,district,category,created);''')
   storage.schema(c)
   auth.schema(c)
+  vk.publication_schema(c)
   if not c.execute("SELECT 1 FROM users WHERE role='admin'").fetchone():
    c.execute('INSERT INTO users(login,name,pass,role,created) VALUES(?,?,?,?,?)',('admin','Администратор',pw_hash(ADMIN_PASSWORD),'admin',int(time.time())))
 def safe_user(u):return {**{k:u[k] for k in ('id','login','name','role')},'phone_verified':bool(u['phone'])} if u else None
@@ -151,6 +152,8 @@ class Handler(BaseHTTPRequestHandler):
      if p.endswith('mine'):rows=c.execute('SELECT * FROM listings WHERE user_id=? ORDER BY id DESC',(u['id'],)).fetchall()
      else:rows=c.execute("SELECT l.* FROM listings l JOIN favorites f ON f.listing_id=l.id JOIN users u ON u.id=l.user_id WHERE f.user_id=? AND l.status='active' AND u.blocked=0 ORDER BY l.id DESC",(u['id'],)).fetchall()
      return self.answer(200,{'items':[listing(c,r,p.endswith('mine')) for r in rows]})
+    if p=='/api/admin/vk/status':
+     self.require(u,True);lid=int(q.get('id',['0'])[0]);return self.answer(200,vk.publication_status(c,lid))
     if p=='/api/admin/storage':
      self.require(u,True);return self.answer(200,storage.status(c))
     if p=='/api/admin/storage/backup':
@@ -261,6 +264,11 @@ class Handler(BaseHTTPRequestHandler):
      lid=int(d['id']);reason=field(d,'reason',3,500)
      if not c.execute("SELECT 1 FROM listings WHERE id=? AND status='active'",(lid,)).fetchone():return self.error(404,'Нет объявления')
      c.execute('INSERT OR IGNORE INTO reports(user_id,listing_id,reason,created) VALUES(?,?,?,?)',(u['id'],lid,reason,now));c.commit();return self.answer(200,{'ok':True})
+    if p=='/api/admin/vk/publish':
+     self.require(u,True);lid=int(d['id'])
+     if type(d.get('with_photos')) is not bool:raise ValueError('Выберите вариант публикации')
+     if not throttle(('vk-publish',u['id']),6,60):return self.error(429,'Повторите позже')
+     return self.answer(200,vk.publish(c,lid,d['with_photos'],storage.read))
     if p in ('/api/admin/storage/switch','/api/admin/storage/migrate'):
      self.require(u,True);target=field(d,'target',1,80)
      if p.endswith('/switch'):
