@@ -8,3 +8,5 @@ header{position:sticky;top:0;background:#fff;z-index:12}.nav{max-width:1200px;pa
 @media(min-width:651px){.category-all{display:none}}
 
 .social-login{border-top:1px solid var(--line);margin-top:18px;padding-top:12px}.social-login button:disabled{opacity:.55}.social-login .twocol{grid-template-columns:1fr 1fr}#smsFinish{margin-top:16px;border-top:1px solid var(--line);padding-top:16px}
+
+.vk-community{margin:16px 0;display:flex;justify-content:space-between;align-items:center;gap:12px;background:white;border:1px solid var(--line);border-radius:14px;padding:15px}.vk-community p{margin:3px 0;color:var(--muted);font-size:12px}.vk-link{color:#fff;background:#0077ff;padding:10px 13px;border-radius:10px;font-weight:700;text-decoration:none;white-space:nowrap;font-size:13px}.actions a.secondary{display:inline-flex;align-items:center;text-decoration:none}.vk-draft{width:100%;min-height:220px;resize:vertical;white-space:pre-wrap}.vk-photos{display:flex;flex-wrap:wrap;gap:10px}.vk-photos img{width:110px;height:90px;object-fit:cover;border-radius:10px}@media(max-width:650px){.vk-community{align-items:flex-start;flex-direction:column}.vk-link{width:100%;text-align:center}}
