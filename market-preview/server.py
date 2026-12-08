@@ -5,6 +5,7 @@ from urllib.parse import urlsplit,parse_qs
 from http.cookies import SimpleCookie
 from PIL import Image,ImageOps
 import photo_storage as storage
+import mana_auth as auth
 ROOT=Path(__file__).parent
 DATA=Path(os.getenv('DATA_DIR',str(ROOT/'data')))
 DATA.mkdir(parents=True,exist_ok=True)
@@ -39,9 +40,10 @@ def init():
   CREATE TABLE IF NOT EXISTS reports(id INTEGER PRIMARY KEY,user_id INTEGER REFERENCES users(id),listing_id INTEGER REFERENCES listings(id) ON DELETE CASCADE,reason TEXT NOT NULL,status TEXT DEFAULT 'open',created INTEGER NOT NULL,UNIQUE(user_id,listing_id));
   CREATE INDEX IF NOT EXISTS listing_filter ON listings(status,district,category,created);''')
   storage.schema(c)
+  auth.schema(c)
   if not c.execute("SELECT 1 FROM users WHERE role='admin'").fetchone():
    c.execute('INSERT INTO users(login,name,pass,role,created) VALUES(?,?,?,?,?)',('admin','Администратор',pw_hash(ADMIN_PASSWORD),'admin',int(time.time())))
-def safe_user(u):return {k:u[k] for k in ('id','login','name','role')} if u else None
+def safe_user(u):return {**{k:u[k] for k in ('id','login','name','role')},'phone_verified':bool(u['phone'])} if u else None
 LIMIT={};LOCK=threading.Lock()
 def throttle(key,n=12,period=600):
  now=time.time()
@@ -92,6 +94,13 @@ class Handler(BaseHTTPRequestHandler):
    return c.execute('SELECT u.* FROM users u JOIN sessions s ON s.user_id=u.id WHERE s.token=? AND s.expiry>? AND u.blocked=0',(hashlib.sha256(token.encode()).hexdigest(),int(time.time()))).fetchone()
   except (KeyError,ValueError):return None
  def cookie(self,token,age=604800):return 'gid_market_session='+token+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+str(age)+('; Secure' if SECURE else '')
+ def session(self,c,u):
+  if not u or u['blocked']:raise PermissionError('Аккаунт недоступен')
+  now=int(time.time());token=secrets.token_hex(32);c.execute('DELETE FROM sessions WHERE expiry<?',(now,));c.execute('INSERT INTO sessions VALUES(?,?,?)',(hashlib.sha256(token.encode()).hexdigest(),u['id'],now+604800));c.commit();return self.cookie(token)
+ def redirect(self,path,cookie=None):
+  self.send_response(303);self.send_header('Location',path);self.send_header('Cache-Control','no-store');self.send_header('Referrer-Policy','no-referrer');self.send_header('Content-Length','0');self.send_header('Set-Cookie','mana_oauth=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0'+('; Secure' if SECURE else ''))
+  if cookie:self.send_header('Set-Cookie',cookie)
+  self.end_headers()
  def require(self,u,admin=False):
   if not u:raise PermissionError('Войдите в аккаунт')
   if admin and u['role']!='admin':raise PermissionError('Нет доступа')
@@ -107,7 +116,22 @@ class Handler(BaseHTTPRequestHandler):
     f={'/':'index.html','/admin':'index.html','/app.js':'app.js','/style.css':'style.css'}[p];ct={'index.html':'text/html','app.js':'application/javascript','style.css':'text/css'}[f];return self.answer(200,(ROOT/f).read_bytes(),ct+'; charset=utf-8')
    with connect() as c:
     u=self.user(c)
-    if p=='/api/meta':return self.answer(200,{'districts':DISTRICTS,'categories':CATS,'user':safe_user(u)})
+    if p=='/api/meta':return self.answer(200,{'districts':DISTRICTS,'categories':CATS,'user':safe_user(u),'auth':auth.capabilities()})
+    if p in ('/auth/telegram/callback','/auth/vk/callback'):
+     provider=p.split('/')[2]
+     try:
+      subject,name=auth.social_claim(c,provider,q,self.headers.get('Cookie',''))
+      c.execute('BEGIN IMMEDIATE')
+      user=c.execute('SELECT u.* FROM users u JOIN mana_identity i ON i.user_id=u.id WHERE i.provider=? AND i.subject=?',(provider,subject)).fetchone()
+      if not user:
+       login=provider+'_'+secrets.token_hex(10)
+       uid=c.execute('INSERT INTO users(login,name,pass,created) VALUES(?,?,?,?)',(login,name,pw_hash(secrets.token_urlsafe(48)),int(time.time()))).lastrowid
+       c.execute('INSERT INTO mana_identity VALUES(?,?,?)',(provider,subject,uid))
+       user=c.execute('SELECT * FROM users WHERE id=?',(uid,)).fetchone()
+      if user['role']!='user' or user['blocked']:raise PermissionError('Аккаунт недоступен')
+      return self.redirect('/#mine',self.session(c,user))
+     except Exception:
+      c.rollback();return self.redirect('/#auth-error')
     if p=='/api/listings':
      where=["l.status='active'","u.blocked=0"];args=[]
      for k in ('district','category'):
@@ -156,10 +180,52 @@ class Handler(BaseHTTPRequestHandler):
    if not isinstance(d,dict):raise ValueError('Неверный формат')
    with connect() as c:
     u=self.user(c);now=int(time.time())
+    if p=='/api/auth/sms/start':
+     if not throttle(('sms-start',self.client_address[0]),15,600):return self.error(429,'Повторите позже')
+     if d.get('purpose')=='link':
+      self.require(u)
+      if u['role']=='admin':raise PermissionError('Администратор не использует SMS-восстановление')
+      # Existing password accounts must reauthenticate before linking a recovery number.
+      social=c.execute('SELECT 1 FROM mana_identity WHERE user_id=?',(u['id'],)).fetchone()
+      if not social and not pw_ok(field(d,'current_password',1,128),u['pass']):return self.error(403,'Неверный текущий пароль')
+      if social:
+       token=SimpleCookie(self.headers.get('Cookie',''))['gid_market_session'].value
+       s=c.execute('SELECT expiry FROM sessions WHERE token=?',(hashlib.sha256(token.encode()).hexdigest(),)).fetchone()
+       if not s or s['expiry']<now+604500:return self.error(403,'Выйдите и войдите снова через соцсеть, затем привяжите номер')
+     return self.answer(200,auth.start_sms(c,d,u))
+    if p in ('/api/auth/sms/register','/api/auth/sms/reset','/api/auth/sms/link'):
+     purpose=p.rsplit('/',1)[1]
+     if purpose=='link':
+      self.require(u)
+      if u['role']!='user':raise PermissionError('Недоступно')
+     if purpose=='register':
+      name=field(d,'name',2,60);password=field(d,'password',12,128)
+     elif purpose=='reset':password=field(d,'password',12,128)
+     number=auth.consume_sms(c,d,purpose,u)
+     found=c.execute('SELECT * FROM users WHERE phone=?',(number,)).fetchone()
+     if purpose=='register':
+      if found:c.commit();return self.error(409,'Номер уже используется')
+      uid=c.execute('INSERT INTO users(login,name,pass,phone,created) VALUES(?,?,?,?,?)',('phone_'+secrets.token_hex(12),name,pw_hash(password),number,now)).lastrowid
+      user=c.execute('SELECT * FROM users WHERE id=?',(uid,)).fetchone()
+      return self.answer(200,{'user':safe_user(user)},cookie=self.session(c,user))
+     if purpose=='reset':
+      if not found or found['role']!='user' or found['blocked']:c.commit();return self.error(400,'Не удалось восстановить аккаунт')
+      c.execute('UPDATE users SET pass=? WHERE id=?',(pw_hash(password),found['id']))
+      c.execute('DELETE FROM sessions WHERE user_id=?',(found['id'],));c.commit()
+      return self.answer(200,{'ok':True},cookie=self.cookie('',0))
+     if found and found['id']!=u['id']:c.commit();return self.error(409,'Номер уже используется')
+     c.execute('UPDATE users SET phone=? WHERE id=?',(number,u['id']));c.commit()
+     return self.answer(200,{'ok':True})
+    if p=='/api/auth/social/start':
+     if not throttle(('oauth-start',self.client_address[0]),30,600):return self.error(429,'Повторите позже')
+     url,binding=auth.start_social(c,field(d,'provider',2,20))
+     return self.answer(200,{'url':url},cookie='mana_oauth='+binding+'; Path=/; HttpOnly; SameSite=Lax; Max-Age=600'+('; Secure' if SECURE else ''))
     if p in ('/api/login','/api/register'):
      login=field(d,'login',3,40).lower();password=field(d,'password',1,128)
+     by_phone=p=='/api/login' and bool(re.fullmatch(r'[+0-9 ()-]+',login)) and len(re.sub(r'\D','',login))>=10
+     if by_phone:login=auth.phone(login)
+     elif not re.fullmatch('[a-z0-9_.-]{3,40}',login):raise ValueError('Введите логин или номер телефона')
      if not throttle(('auth',self.client_address[0],login),8):return self.error(429,'Слишком много попыток')
-     if not re.fullmatch('[a-z0-9_.-]{3,40}',login):raise ValueError('Логин: латинские буквы, цифры, точка, дефис')
      if p.endswith('register'):
       if not throttle(('register',self.client_address[0]),15):return self.error(429,'Слишком много регистраций')
       if len(password)<10:raise ValueError('Пароль не короче 10 символов')
@@ -168,7 +234,7 @@ class Handler(BaseHTTPRequestHandler):
       except sqlite3.IntegrityError:return self.error(409,'Логин уже занят')
       u=c.execute('SELECT * FROM users WHERE id=?',(uid,)).fetchone()
      else:
-      u=c.execute('SELECT * FROM users WHERE login=?',(login,)).fetchone()
+      u=c.execute('SELECT * FROM users WHERE phone=?' if by_phone else 'SELECT * FROM users WHERE login=?',(login,)).fetchone()
       if not u or u['blocked'] or not pw_ok(password,u['pass']):return self.error(401,'Неверный логин или пароль')
      token=secrets.token_hex(32);c.execute('DELETE FROM sessions WHERE expiry<?',(now,));c.execute('INSERT INTO sessions VALUES(?,?,?)',(hashlib.sha256(token.encode()).hexdigest(),u['id'],now+604800));c.commit();return self.answer(200,{'user':safe_user(u)},cookie=self.cookie(token))
     if p=='/api/logout':
