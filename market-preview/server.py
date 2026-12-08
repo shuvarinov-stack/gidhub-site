@@ -227,4 +227,4 @@ class Handler(BaseHTTPRequestHandler):
   except (ValueError,KeyError,TypeError) as e:return self.error(400,str(e) if isinstance(e,ValueError) else 'Проверьте данные')
   except Exception as e:print(type(e).__name__,flush=True);return self.error(500,'Ошибка сервера')
 if __name__=='__main__':
- init();print('GID MARKET private preview ready',flush=True);ThreadingHTTPServer((HOST,PORT),Handler).serve_forever()
+ init();print('MANA private preview ready',flush=True);ThreadingHTTPServer((HOST,PORT),Handler).serve_forever()
