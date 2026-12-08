@@ -37,7 +37,7 @@ CSRF=secrets.token_urlsafe(32)
 STATUSES=['Новый','Подтверждён','В производстве','Готов к выдаче','Выполнен','Отменён']
 PAGE="<!doctype html><html lang=\"ru\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>GID Admin</title><style>*{box-sizing:border-box}body{margin:0;background:#f4f3ef;color:#242521;font:16px Arial}header{background:#242521;color:#fff;padding:22px 6%;display:flex;justify-content:space-between;align-items:center}header b{letter-spacing:3px}a{color:inherit}main{max-width:1000px;margin:auto;padding:24px}h1{font:36px Georgia;margin:12px 0}small{color:#777}.stats{background:white;border:1px solid #dedbd2;padding:20px;margin:20px 0;border-radius:12px}.products{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:16px}article{background:white;border:1px solid #dedbd2;padding:18px;border-radius:12px}label{display:block;font-size:13px;margin:10px 0;color:#555}input{display:block;width:100%;padding:12px;border:1px solid #ccc;border-radius:6px;font:16px Arial;margin-top:5px}input[type=color]{height:44px;padding:4px}button{border:0;border-radius:7px;background:#242521;color:white;padding:13px 18px;font:inherit;cursor:pointer}.remove{background:#f8e9e6;color:#9c3129}.bar{position:sticky;bottom:0;background:#f4f3ef;padding:15px 0;display:flex;gap:12px;flex-wrap:wrap}.gold{background:#a98d58;color:#171713}</style></head><body><header><b>GID / ADMIN</b><a href=\"https://shuvarinov-stack.github.io/gidhub-site/\">Магазин ↗</a><a href=\"/orders\">Заказы</a></header><main><small>УПРАВЛЕНИЕ МАГАЗИНОМ</small><h1>Каталог продукции</h1><p>Редактируйте товары и цены. Изменения появятся на сайте после публикации GitHub Pages.</p><div class=\"stats\"><strong id=\"count\"></strong><p id=\"notice\" role=\"status\"></p></div><form method=\"post\" id=\"form\"><input type=\"hidden\" name=\"sha\" value=\"__SHA__\"><input type=\"hidden\" name=\"catalog\" id=\"catalog\"><input type=\"hidden\" name=\"csrf\" value=\"__CSRF__\"><div class=\"products\" id=\"products\"></div><div class=\"bar\"><button type=\"button\" id=\"add\">+ Добавить товар</button><button class=\"gold\">Сохранить изменения</button></div></form></main><script type=\"application/json\" id=\"data\">__DATA__</script><script>const items=JSON.parse(document.getElementById('data').textContent);const root=document.getElementById('products');function render(){root.replaceChildren();document.getElementById('count').textContent=items.length+' товаров';items.forEach((p,i)=>{const a=document.createElement('article');const title=document.createElement('h3');title.textContent=p.name;const d=document.createElement('details');const summary=document.createElement('summary');summary.textContent=p.name+' — '+p.price+' ₽';d.append(summary);a.append(d);for(const [key,label,type] of [['name','Название','text'],['size','Размер','text'],['price','Цена, ₽','number'],['title','Текст на превью','text'],['color','Цвет превью','color']]){const l=document.createElement('label');l.textContent=label;const input=document.createElement('input');input.type=type;input.value=p[key];input.required=true;if(type==='number'){input.min=0;input.max=100000;input.step=1}else if(type==='text')input.maxLength=150;input.oninput=()=>{p[key]=type==='number'?Number(input.value):input.value;summary.textContent=p.name+' — '+p.price+' ₽'};l.append(input);d.append(l)}const b=document.createElement('button');b.type='button';b.className='remove';b.textContent='Удалить';b.onclick=()=>{if(items.length===1){alert('Оставьте хотя бы один товар');return}if(confirm('Удалить товар?')){items.splice(i,1);render()}};d.append(b);root.append(a)})}document.getElementById('add').onclick=()=>{if(items.length>=200)return;items.push({name:'Новый товар',size:'A4',price:100,title:'GID',color:'#c6b7a0'});render();root.lastElementChild.querySelector('details').open=true;root.lastElementChild.scrollIntoView({block:'center'})};document.getElementById('form').onsubmit=()=>{root.querySelectorAll('details').forEach(d=>d.open=true);document.getElementById('catalog').value=JSON.stringify(items)};if(location.search==='?saved=1')document.getElementById('notice').textContent='Каталог сохранён в GitHub.';render();</script></body></html>"
 ADMIN_CSS="body{margin:0;background:#f1f5f9;color:#17233a;font:16px Arial}header{background:#17233a;color:white;padding:18px;display:flex;gap:14px;align-items:center;flex-wrap:wrap}header a{text-decoration:none;padding:9px;border-radius:8px;background:#ffffff18}main{max-width:1000px;margin:auto;padding:20px}h1{font:bold 30px Arial}button{cursor:pointer}article{background:white;border:1px solid #dce3ed;border-radius:14px;padding:18px;margin:12px 0;overflow-wrap:anywhere}input,select,button{font:16px Arial;padding:12px;border-radius:8px;border:1px solid #cbd5e1}button{background:#2459ba;color:white;border:0} .metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin:20px 0}.metric{background:white;border-radius:12px;padding:16px}.metric b{display:block;font-size:26px;margin-top:8px}.muted{color:#64748b}.toolbar{display:flex;gap:10px;flex-wrap:wrap;margin:15px 0}.toolbar input{flex:1;min-width:160px}.tag{display:inline-block;background:#e8eefb;color:#2459ba;padding:6px 10px;border-radius:20px}details summary{cursor:pointer;font-weight:bold;padding:10px 0}form{display:flex;gap:8px;flex-wrap:wrap}form select{flex:1;min-width:150px} [hidden]{display:none!important}@media(max-width:600px){main{padding:14px}header{gap:8px}header b{width:100%}button{min-height:44px}}:root{color-scheme:light}header{background:#17233a;color:#fff}header a,header a:link,header a:visited{color:#fff!important;background:#35425a;text-decoration:none;display:inline-flex;align-items:center;min-height:44px;box-sizing:border-box;font-weight:600}header a:hover,header a:active{background:#465773;color:#fff!important}header a:focus-visible{outline:2px solid #fff;outline-offset:3px}main a,main a:visited{color:#194a9b;text-decoration:underline}input,select,textarea{color:#17233a;background:#fff}input::placeholder,textarea::placeholder{color:#596579;opacity:1}button{background:#2459ba;color:#fff}button:disabled{background:#dce3ed;color:#46546b}.muted{color:#52627a}"
-ADMIN_NAV="<header><b>GID • Управление</b><a href=\"/orders\">Заказы</a><a href=\"/catalog\">Товары и цены</a><a href=\"/admin/templates\">Макеты</a><a href=\"https://shuvarinov-stack.github.io/gidhub-site/\">Магазин ↗</a></header>"
+ADMIN_NAV="<header><b>GID • Управление</b><a href=\"/orders\">Заказы</a><a href=\"/catalog\">Товары и цены</a><a href=\"/admin/templates\">Макеты</a><a href=\"/admin/telegram\">Telegram</a><a href=\"https://shuvarinov-stack.github.io/gidhub-site/\">Магазин ↗</a></header>"
 def shell(title,body):
     return '<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+title+'</title><style>'+ADMIN_CSS+'</style>'+ADMIN_NAV+'<main>'+body+'</main></html>'
 def github(method='GET',data=None):
@@ -634,6 +634,7 @@ class Handler(BaseHTTPRequestHandler):
         if urlsplit(self.path).path=='/api/template-preview':return self.image_preview()
         if urlsplit(self.path).path=='/pay':return self.customer_payment()
         if not self.auth():return
+        if urlsplit(self.path).path=='/admin/telegram':return tg_admin_page(self)
         if urlsplit(self.path).path=='/admin/templates':return self.templates_admin()
         if urlsplit(self.path).path=='/admin/print':return self.print_order()
         if urlsplit(self.path).path=='/admin/print.pdf':return self.print_order(True)
@@ -649,8 +650,10 @@ class Handler(BaseHTTPRequestHandler):
         if self.path=='/api/orders':return self.order()
         if self.path=='/api/template-preview':return self.image_preview(True)
         if urlsplit(self.path).path=='/pay':return self.customer_payment(True)
+        if self.path=='/api/telegram/webhook':return tg_webhook(self)
         if self.path=='/api/yookassa/webhook':return self.yk_webhook()
         if not self.auth():return
+        if self.path=='/admin/telegram':return tg_admin_activate(self)
         if self.path=='/orders/delete':return self.delete_order()
         if self.path=='/orders/online-payment':return self.online_payment_admin()
         if self.path=='/orders/payment':return self.payment()
@@ -677,6 +680,118 @@ class Handler(BaseHTTPRequestHandler):
             github('PUT',{'message':'Update catalog via GID admin','sha':f['sha'][0],'content':base64.b64encode(json.dumps(data,ensure_ascii=False).encode()).decode()})
             self.send_response(303);self.send_header('Location','/catalog?saved=1');self.end_headers()
         except Exception as e:self.send(400,escape(str(e)))
+
+# Telegram integration: credentials remain in Render environment, never in the site.
+TG_WEBHOOK='https://gid-print-admin.onrender.com/api/telegram/webhook'
+TG_SHOP='https://shuvarinov-stack.github.io/gidhub-site/'
+TG_COMMANDS=[{'command':'start','description':'Главное меню'},{'command':'catalog','description':'Каталог и цены'},{'command':'order','description':'Оформить заказ'},{'command':'help','description':'Как заказать'},{'command':'id','description':'Мой Telegram ID'}]
+
+def tg_secret():
+    return hmac.new(BOT.encode(),b'gid-print-webhook-v1','sha256').hexdigest()
+
+def tg_call(method,data=None):
+    if not BOT:raise RuntimeError('Telegram token not configured')
+    req=urllib.request.Request('https://api.telegram.org/bot'+BOT+'/'+method,data=json.dumps(data or {},ensure_ascii=False).encode(),headers={'Content-Type':'application/json'})
+    with urllib.request.urlopen(req,timeout=8) as resp:
+        result=json.load(resp)
+    if not result.get('ok'):raise RuntimeError('Telegram API error')
+    return result['result']
+
+def tg_reply(chat_id,text,buttons=None):
+    payload={'chat_id':chat_id,'text':text,'link_preview_options':{'is_disabled':True}}
+    if buttons:payload['reply_markup']={'inline_keyboard':buttons}
+    return tg_call('sendMessage',payload)
+
+def tg_buttons(admin=False):
+    rows=[[{'text':'🛍 Каталог','url':TG_SHOP+'#catalog'},{'text':'🧮 Рассчитать','url':TG_SHOP+'#calc'}],[{'text':'🛒 Оформить заказ','url':TG_SHOP+'#cart'}],[{'text':'ℹ️ Как заказать','url':TG_SHOP+'#faq'}]]
+    if admin:rows.append([{'text':'🔐 Админ-панель','url':'https://gid-print-admin.onrender.com/orders'}])
+    return rows
+
+def tg_handle(update):
+    msg=update.get('message') or {}
+    chat=msg.get('chat') or {}
+    if chat.get('type')!='private' or not isinstance(chat.get('id'),int):return
+    cid=chat['id']
+    admin=bool(CHAT) and str(cid)==CHAT.strip() and str((msg.get('from') or {}).get('id'))==str(cid)
+    text=str(msg.get('text') or '').strip()
+    command=text.split(maxsplit=1)[0].split('@')[0].lower() if text else ''
+    if command=='/id':
+        return tg_reply(cid,'Ваш Telegram Chat ID: '+str(cid))
+    if command=='/catalog':
+        try:
+            catalog=json.loads(base64.b64decode(github()['content']))
+            lines=['Каталог GID PRINT STUDIO · цены за единицу']
+            for p in catalog[:25]:
+                line=str(p['name'])[:100]+' — '+str(p['price'])+' ₽'
+                if len('\n'.join(lines))+len(line)>3300:break
+                lines.append(line)
+            lines.append('Точная стоимость рассчитывается на сайте.')
+            return tg_reply(cid,'\n'.join(lines),tg_buttons(admin))
+        except Exception:
+            return tg_reply(cid,'Актуальные товары и цены доступны в каталоге на сайте.',tg_buttons(admin))
+    if command=='/order':
+        return tg_reply(cid,'Выберите товар, количество и макет на сайте. Добавьте его в корзину и заполните контактные данные. После отправки вы получите номер заказа. Оплата согласовывается с типографией.',tg_buttons(admin))
+    if command=='/help':
+        return tg_reply(cid,'GID PRINT STUDIO — Элиста. Выберите изделие и макет на сайте, рассчитайте стоимость и отправьте заказ. Для загрузки фотографий и макетов используйте сайт. Не отправляйте личные документы в чат.',tg_buttons(admin))
+    if command=='/orders':
+        if not admin:return tg_reply(cid,'Эта команда доступна только владельцу типографии.')
+        try:
+            with db() as conn:
+                rows=conn.execute('SELECT status,count(*) FROM orders GROUP BY status ORDER BY status').fetchall()
+            return tg_reply(cid,'Заказы GID:\n'+('\n'.join(str(s)+': '+str(n) for s,n in rows) or 'Заказов пока нет.'),tg_buttons(True))
+        except Exception:return tg_reply(cid,'Не удалось получить сводку. Откройте админ-панель.',tg_buttons(True))
+    message='Добро пожаловать в GID PRINT STUDIO! 🖨\nФотопечать, визитки, приглашения, сертификаты и другие изделия. Выберите нужный раздел.'
+    if admin:message+='\nРежим владельца: /orders — сводка заказов.'
+    return tg_reply(cid,message,tg_buttons(admin))
+
+def tg_admin_page(handler,notice=''):
+    status='Токен не настроен.'
+    link=''
+    if BOT:
+        try:
+            me=tg_call('getMe')
+            username=str(me.get('username',''))
+            if re.fullmatch(r'[A-Za-z0-9_]{5,64}',username):
+                link='<p><a href="https://t.me/'+username+'">Открыть @'+username+'</a></p>'
+            info=tg_call('getWebhookInfo')
+            url=info.get('url','')
+            status='Webhook подключён.' if url==TG_WEBHOOK else ('Webhook настроен на другой сервис.' if url else 'Webhook ещё не подключён.')
+        except Exception:status='Не удалось проверить Telegram API. Проверьте токен и доступность сервиса.'
+    chat_status='Chat ID владельца настроен.' if CHAT else 'Chat ID владельца ещё не настроен: отправьте боту /id и сохраните число в Render.'
+    body='<h1>Telegram-бот</h1><article><p>'+escape(status)+'</p><p>'+escape(chat_status)+'</p>'+link
+    if notice:body+='<p>'+escape(notice)+'</p>'
+    if BOT:body+='<form action="/admin/telegram" method="post"><input type="hidden" name="csrf" value="'+CSRF+'"><button>Подключить бота</button></form>'
+    body+='</article><article><h2>Настройка</h2><p>Создайте отдельного бота через <a href="https://t.me/BotFather">@BotFather</a>. В Render → Environment сохраните TELEGRAM_BOT_TOKEN, затем подключите webhook здесь. Откройте бота, отправьте /start и /id. Сохраните ваш числовой ID в TELEGRAM_CHAT_ID для уведомлений о заказах и команды /orders.</p><p>Токен не публикуйте и не передавайте покупателям. На бесплатном Render возможна задержка ответа при пробуждении сервиса.</p></article>'
+    return handler.send(200,shell('Telegram GID',body))
+
+def tg_admin_activate(handler):
+    try:
+        n=int(handler.headers.get('Content-Length','0'))
+        if not 0<n<4000:return handler.send(400,'Invalid request')
+        f=parse_qs(handler.rfile.read(n).decode())
+        if not hmac.compare_digest(f.get('csrf',[''])[0],CSRF):return handler.send(403,'Reload the page')
+        if not BOT:return tg_admin_page(handler,'Сначала сохраните токен в Render.')
+        info=tg_call('getWebhookInfo')
+        if info.get('url') not in ('',TG_WEBHOOK):return tg_admin_page(handler,'Другой webhook уже настроен. Используйте отдельного бота.')
+        tg_call('setWebhook',{'url':TG_WEBHOOK,'secret_token':tg_secret(),'allowed_updates':['message'],'max_connections':2})
+        tg_call('setMyCommands',{'commands':TG_COMMANDS})
+        return tg_admin_page(handler,'Подключено. Проверьте /start в Telegram.')
+    except Exception:return tg_admin_page(handler,'Не удалось завершить подключение. Проверьте настройки и повторите.')
+
+def tg_webhook(handler):
+    if not BOT or not hmac.compare_digest(handler.headers.get('X-Telegram-Bot-Api-Secret-Token','').encode(),tg_secret().encode()):
+        return handler.send(403,'Forbidden','text/plain')
+    try:
+        n=int(handler.headers.get('Content-Length','0'))
+        if not 0<n<=256*1024:return handler.send(400,'Invalid request','text/plain')
+        update=json.loads(handler.rfile.read(n))
+        if not isinstance(update,dict):return handler.send(400,'Invalid request','text/plain')
+    except (ValueError,TypeError):return handler.send(400,'Invalid request','text/plain')
+    try:tg_handle(update)
+    except Exception:return handler.send(503,'Retry','text/plain')
+    return handler.send(200,'ok','text/plain')
+
+
 # Test the actual PNG generator on known non-customer data before serving.
 if PRIVATE_CORE:
     try:
