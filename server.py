@@ -829,7 +829,11 @@ def vk_send(peer,message,event_id):
     req=urllib.request.Request('https://api.vk.com/method/messages.send',data=urlencode({'access_token':VK_TOKEN,'v':VK_VERSION,'peer_id':peer,'random_id':rid,'message':message}).encode(),headers={'Content-Type':'application/x-www-form-urlencoded'})
     with urllib.request.urlopen(req,timeout=6) as resp:
         result=json.load(resp)
-    if 'error' in result or 'response' not in result:raise RuntimeError('VK messages.send failed')
+    if 'error' in result or 'response' not in result:
+        error=result.get('error') or {}
+        code=error.get('error_code')
+        print('GID VK: API error code '+str(code if type(code)==int else 'unknown'),flush=True)
+        raise RuntimeError('VK messages.send failed')
 
 def vk_message(text):
     text=text.strip().lower()
