@@ -187,6 +187,10 @@ class Handler(BaseHTTPRequestHandler):
    if p=='/health':return self.answer(200,{'ok':True,'mode':'public'})
    if p=='/auth/vk-bot':
     return self.answer(200,(ROOT/'index.html').read_bytes(),'text/html; charset=utf-8')
+   if p=='/mana-cover.webp':
+    cover=ROOT/'mana-cover.webp'
+    if not cover.is_file():return self.error(404,'Обложка не найдена')
+    return self.answer(200,cover.read_bytes(),'image/webp')
    if p in ('/','/admin','/app.js','/style.css'):
     f={'/':'index.html','/admin':'index.html','/app.js':'app.js','/style.css':'style.css'}[p];ct={'index.html':'text/html','app.js':'application/javascript','style.css':'text/css'}[f];return self.answer(200,(ROOT/f).read_bytes(),ct+'; charset=utf-8')
    with connect() as c:
