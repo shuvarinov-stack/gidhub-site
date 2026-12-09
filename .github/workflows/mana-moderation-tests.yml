@@ -1,0 +1,24 @@
+name: MANA moderation tests
+on:
+  push:
+    branches: [mana-moderators]
+  pull_request:
+    branches: [gid-market-preview]
+permissions:
+  contents: read
+jobs:
+  moderation:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install dependencies
+        run: pip install -r market-preview/requirements.txt
+      - name: Compile and run HTTP regression tests
+        working-directory: market-preview
+        run: |
+          python -m py_compile server.py mana_team.py
+          node --check app.js
+          python -m unittest -v test_mana_team

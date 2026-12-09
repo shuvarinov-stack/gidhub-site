@@ -7,6 +7,7 @@ from PIL import Image,ImageOps
 import photo_storage as storage
 import mana_auth as auth
 import mana_vk as vk
+import mana_team as team
 from urllib.request import Request as HttpRequest, urlopen as http_open
 from urllib.error import HTTPError
 ROOT=Path(__file__).parent
@@ -45,6 +46,7 @@ def init():
   auth.schema(c)
   vk.publication_schema(c)
   vk.login_schema(c)
+  team.schema(c)
   c.execute('CREATE TABLE IF NOT EXISTS mana_tg_moderation(nonce TEXT PRIMARY KEY,listing_id INTEGER NOT NULL UNIQUE REFERENCES listings(id) ON DELETE CASCADE)')
   if not c.execute("SELECT 1 FROM users WHERE role='admin'").fetchone():
    c.execute('INSERT INTO users(login,name,pass,role,created) VALUES(?,?,?,?,?)',('admin','Администратор',pw_hash(ADMIN_PASSWORD),'admin',int(time.time())))
@@ -130,6 +132,7 @@ def tg_callback(handler):
     row=c.execute('SELECT l.id,l.status FROM mana_tg_moderation t JOIN listings l ON l.id=t.listing_id WHERE t.nonce=?',(m[2],)).fetchone()
     if row and row['status']=='pending':
      lid=row['id'];changed=bool(c.execute("UPDATE listings SET status=?,reason=? WHERE id=? AND status='pending'",(status,'' if status=='active' else 'Отклонено модератором',lid)).rowcount)
+    if changed:team.audit(c,None,'listing.'+status,lid,actor_name='Telegram · владелец')
     if row:c.execute('DELETE FROM mana_tg_moderation WHERE nonce=?',(m[2],))
     c.commit()
     notice=('✅ Объявление одобрено' if status=='active' else '❌ Объявление отклонено') if changed else 'Заявка уже обработана или недоступна'
@@ -230,12 +233,12 @@ class Handler(BaseHTTPRequestHandler):
      c.create_function('gid_fold',1,lambda x:x.casefold());page=max(1,min(10000,int(q.get('page',['1'])[0])));sql=' FROM listings l JOIN users u ON u.id=l.user_id WHERE '+' AND '.join(where)
      count=c.execute('SELECT count(*)'+sql,args).fetchone()[0];rows=c.execute('SELECT l.id,l.title,l.category,l.district,l.locality,l.price,l.created,l.status,u.name AS seller'+sql+' ORDER BY '+sort+' LIMIT 24 OFFSET ?',args+[(page-1)*24]).fetchall();return self.answer(200,{'items':[listing(c,r) for r in rows],'count':count,'page':page})
     if re.fullmatch(r'/api/listing/\d+',p):
-     r=c.execute('SELECT l.*,u.name AS seller,u.blocked FROM listings l JOIN users u ON u.id=l.user_id WHERE l.id=?',(int(p.rsplit('/',1)[1]),)).fetchone();priv=bool(r and u and (u['id']==r['user_id'] or u['role']=='admin'))
+     r=c.execute('SELECT l.*,u.name AS seller,u.blocked FROM listings l JOIN users u ON u.id=l.user_id WHERE l.id=?',(int(p.rsplit('/',1)[1]),)).fetchone();priv=bool(r and u and (u['id']==r['user_id'] or bool(team.permissions(c,u))))
      if not r or ((r['status']!='active' or r['blocked']) and not priv):return self.error(404,'Объявление недоступно')
      d=listing(c,r,priv);d.pop('blocked',None);return self.answer(200,d)
     if re.fullmatch(r'/photo/\d+',p):
      r=c.execute('SELECT p.data,p.provider,p.object_key,p.digest,l.status,l.user_id,u.blocked FROM photos p JOIN listings l ON l.id=p.listing_id JOIN users u ON u.id=l.user_id WHERE p.id=?',(int(p.rsplit('/',1)[1]),)).fetchone()
-     if not r or ((r['status']!='active' or r['blocked']) and not (u and (u['id']==r['user_id'] or u['role']=='admin'))):return self.error(404,'Нет фото')
+     if not r or ((r['status']!='active' or r['blocked']) and not (u and (u['id']==r['user_id'] or bool(team.permissions(c,u))))):return self.error(404,'Нет фото')
      return self.answer(200,storage.read(r),'image/jpeg')
     if p in ('/api/mine','/api/favorites'):
      self.require(u)
@@ -243,14 +246,16 @@ class Handler(BaseHTTPRequestHandler):
      else:rows=c.execute("SELECT l.* FROM listings l JOIN favorites f ON f.listing_id=l.id JOIN users u ON u.id=l.user_id WHERE f.user_id=? AND l.status='active' AND u.blocked=0 ORDER BY l.id DESC",(u['id'],)).fetchall()
      return self.answer(200,{'items':[listing(c,r,p.endswith('mine')) for r in rows]})
     if p=='/api/admin/vk/status':
-     self.require(u,True);lid=int(q.get('id',['0'])[0]);return self.answer(200,vk.publication_status(c,lid))
+     team.require(c,u,'publish');lid=int(q.get('id',['0'])[0]);return self.answer(200,vk.publication_status(c,lid))
     if p=='/api/admin/storage':
      self.require(u,True);return self.answer(200,storage.status(c))
     if p=='/api/admin/storage/backup':
      self.require(u,True);return self.answer(200,storage.backup(c),'application/octet-stream',attachment='gid-market-backup.sqlite3')
+    if p=='/api/admin/team':return self.answer(200,team.team_data(c,u))
     if p=='/api/admin':
-     self.require(u,True);rows=c.execute("SELECT l.*,u.name AS seller FROM listings l JOIN users u ON u.id=l.user_id ORDER BY CASE WHEN l.status='pending' THEN 0 ELSE 1 END,l.id DESC LIMIT 250").fetchall()
-     return self.answer(200,{'items':[listing(c,r,True) for r in rows],'stats':dict(c.execute('SELECT status,count(*) FROM listings GROUP BY status').fetchall()),'users':[dict(r) for r in c.execute('SELECT id,login,name,role,blocked,created FROM users ORDER BY id DESC LIMIT 250')],'reports':[dict(r) for r in c.execute('SELECT r.*,l.title FROM reports r JOIN listings l ON l.id=r.listing_id ORDER BY r.id DESC LIMIT 250')]})
+     if not team.staff(u):raise PermissionError('Нет доступа')
+     rights=team.permissions(c,u);rows=c.execute("SELECT l.*,u.name AS seller FROM listings l JOIN users u ON u.id=l.user_id ORDER BY CASE WHEN l.status='pending' THEN 0 ELSE 1 END,l.id DESC LIMIT 250").fetchall()
+     return self.answer(200,{'permissions':rights,'owner':u['role']=='admin','items':[listing(c,r,True) for r in rows] if rights else [],'stats':dict(c.execute('SELECT status,count(*) FROM listings GROUP BY status').fetchall()) if rights else {},'users':[dict(r) for r in c.execute('SELECT id,login,name,role,blocked,created FROM users ORDER BY id DESC LIMIT 250')] if u['role']=='admin' else ([dict(r) for r in c.execute("SELECT id,login,name,role,blocked,created FROM users WHERE role='user' ORDER BY id DESC LIMIT 250")] if 'block' in rights else []),'reports':[dict(r) for r in c.execute('SELECT r.*,l.title FROM reports r JOIN listings l ON l.id=r.listing_id ORDER BY r.id DESC LIMIT 250')] if 'reports' in rights else [],'telegram_public_ready':bool(tg_configured() and re.fullmatch(r'-100[0-9]+',os.getenv('MANA_TELEGRAM_PUBLIC_CHAT_ID','').strip()))})
    return self.error(404,'Страница не найдена')
   except PermissionError as e:return self.error(403,str(e))
   except (ValueError,TypeError):return self.error(400,'Некорректный запрос')
@@ -269,6 +274,13 @@ class Handler(BaseHTTPRequestHandler):
    if not isinstance(d,dict):raise ValueError('Неверный формат')
    with connect() as c:
     u=self.user(c);now=int(time.time())
+    if p=='/api/team/accept':
+     if u:raise PermissionError('Сначала выйдите из текущего аккаунта')
+     if not throttle(('team-accept',self.client_address[0]),10,600):return self.error(429,'Повторите позже')
+     user=team.accept(c,d,pw_hash);return self.answer(201,{'user':safe_user(user)},cookie=self.session(c,user))
+    if p.startswith('/api/admin/team/'):
+     c.execute('BEGIN IMMEDIATE');u=self.user(c)
+     result=team.manage(c,u,p.rsplit('/',1)[1],d);c.commit();return self.answer(200,result)
     if p=='/api/auth/vk-bot/consume':
      if not throttle(('vk-login',self.client_address[0]),30,600):return self.error(429,'Повторите позже')
      user,target=vk.consume_login(c,d.get('token'),u,pw_hash)
@@ -391,31 +403,60 @@ class Handler(BaseHTTPRequestHandler):
      if not tg_notify('✅ MANA — проверка уведомлений. Новые заявки будут поступать сюда.'):return self.error(502,'Telegram не принял сообщение. Откройте бота @Mana08_bot и нажмите Start.')
      return self.answer(200,{'ok':True})
     if p=='/api/admin/vk/publish':
-     self.require(u,True);lid=int(d['id'])
+     team.require(c,u,'publish');lid=int(d['id'])
      if type(d.get('with_photos')) is not bool:raise ValueError('Выберите вариант публикации')
      if not throttle(('vk-publish',u['id']),6,60):return self.error(429,'Повторите позже')
-     return self.answer(200,vk.publish(c,lid,d['with_photos'],storage.read))
+     team.audit(c,u,'vk.attempt',lid);c.commit()
+     try:result=vk.publish(c,lid,d['with_photos'],storage.read)
+     except Exception:
+      c.rollback();team.audit(c,u,'vk.failed_or_unknown',lid);c.commit();raise
+     team.audit(c,u,'vk.'+str(result.get('state','result')),lid);c.commit();return self.answer(200,result)
+    if p=='/api/admin/telegram/publish':
+     if not tg_configured():raise ValueError('Бот Telegram не настроен')
+     c.execute('BEGIN IMMEDIATE');u=self.user(c);team.require(c,u,'publish');lid=int(d['id'])
+     if not throttle(('tg-publish',u['id']),6,60):return self.error(429,'Повторите позже')
+     result=team.publish_telegram(c,u,lid,tg_api);c.commit();return self.answer(200,result)
     if p in ('/api/admin/storage/switch','/api/admin/storage/migrate'):
      self.require(u,True);target=field(d,'target',1,80)
      if p.endswith('/switch'):
       storage.switch(c,target);c.commit();return self.answer(200,storage.status(c))
      result=storage.migrate(c,target);c.commit();return self.answer(200,result)
     if p.startswith('/api/admin/'):
-     self.require(u,True);lid=int(d['id'])
+     c.execute('BEGIN IMMEDIATE');u=self.user(c);lid=int(d['id'])
      if p=='/api/admin/moderate':
       status=d.get('status');reason=field(d,'reason',0,500)
       if status not in ('active','rejected','archived','pending'):raise ValueError('Неверный статус')
+      team.require(c,u,{'active':'approve','rejected':'reject','archived':'archive','pending':'approve'}[status])
+      if status=='pending':team.owner(u)
       old=c.execute('SELECT status FROM listings WHERE id=?',(lid,)).fetchone()
-      c.execute('UPDATE listings SET status=?,reason=? WHERE id=?',(status,reason,lid));c.execute('DELETE FROM mana_tg_moderation WHERE listing_id=?',(lid,));c.commit()
+      if not old:return self.error(404,'Нет объявления')
+      c.execute('UPDATE listings SET status=?,reason=? WHERE id=?',(status,reason,lid));c.execute('DELETE FROM mana_tg_moderation WHERE listing_id=?',(lid,));team.audit(c,u,'listing.'+status,lid,old['status']+' → '+status+' '+reason);c.commit()
       if old and old['status']!=status:
        try:vk.moderation_notice(c,lid)
        except Exception:print('MANA VK notification failed',flush=True)
       return self.answer(200,{'ok':True})
+     elif p=='/api/admin/edit':
+      team.require(c,u,'edit')
+      title=field(d,'title',5,100);cat=field(d,'category',1,80);district=field(d,'district',1,80);locality=field(d,'locality',2,80);desc=field(d,'description',10,3000);price=d.get('price')
+      if cat not in CATS or district not in DISTRICTS or type(price)!=int or not 0<=price<=1_000_000_000:raise ValueError('Проверьте поля')
+      old=c.execute('SELECT title,category,district,locality,description,price FROM listings WHERE id=?',(lid,)).fetchone()
+      if not old:return self.error(404,'Нет объявления')
+      c.execute('UPDATE listings SET title=?,category=?,district=?,locality=?,description=?,price=? WHERE id=?',(title,cat,district,locality,desc,price,lid))
+      team.audit(c,u,'listing.edit',lid,','.join(k for k,v in zip(('title','category','district','locality','description','price'),(title,cat,district,locality,desc,price)) if old[k]!=v))
      elif p=='/api/admin/block':
+      team.require(c,u,'block')
       if type(d.get('blocked'))!=bool:raise ValueError('Неверный статус')
-      c.execute("UPDATE users SET blocked=? WHERE id=? AND role!='admin'",(int(d['blocked']),lid))
-     elif p=='/api/admin/report':c.execute("UPDATE reports SET status='closed' WHERE id=?",(lid,))
-     elif p=='/api/admin/delete':c.execute('DELETE FROM listings WHERE id=?',(lid,))
+      if not c.execute("UPDATE users SET blocked=? WHERE id=? AND role='user'",(int(d['blocked']),lid)).rowcount:raise ValueError('Нельзя блокировать сотрудника этим действием')
+      if d['blocked']:c.execute('DELETE FROM sessions WHERE user_id=?',(lid,))
+      team.audit(c,u,'user.block' if d['blocked'] else 'user.unblock',lid)
+     elif p=='/api/admin/report':
+      team.require(c,u,'reports')
+      if not c.execute("UPDATE reports SET status='closed' WHERE id=? AND status='open'",(lid,)).rowcount:raise ValueError('Жалоба уже закрыта или отсутствует')
+      team.audit(c,u,'report.close',lid)
+     elif p=='/api/admin/delete':
+      team.require(c,u,'delete')
+      if not c.execute('DELETE FROM listings WHERE id=?',(lid,)).rowcount:raise ValueError('Нет объявления')
+      team.audit(c,u,'listing.delete',lid)
      else:return self.error(404,'Не найдено')
      c.commit();return self.answer(200,{'ok':True})
     if p=='/api/password':
