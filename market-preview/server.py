@@ -79,7 +79,7 @@ class Handler(BaseHTTPRequestHandler):
  def answer(self,status,obj,ctype='application/json; charset=utf-8',cookie=None,attachment=None):
   raw=json.dumps(obj,ensure_ascii=False).encode() if ctype.startswith('application/json') else obj
   if isinstance(raw,str):raw=raw.encode()
-  self.send_response(status);self.send_header('Content-Type',ctype);self.send_header('Content-Length',str(len(raw)));self.send_header('Cache-Control','no-store');self.send_header('X-Content-Type-Options','nosniff');self.send_header('X-Frame-Options','DENY');self.send_header('Referrer-Policy','same-origin');self.send_header('X-Robots-Tag','noindex, nofollow');self.send_header('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+  self.send_response(status);self.send_header('Content-Type',ctype);self.send_header('Content-Length',str(len(raw)));self.send_header('Cache-Control','no-store');self.send_header('X-Content-Type-Options','nosniff');self.send_header('X-Frame-Options','DENY');self.send_header('Referrer-Policy','no-referrer');self.send_header('X-Robots-Tag','noindex, nofollow');self.send_header('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
   if cookie:self.send_header('Set-Cookie',cookie)
   if attachment:self.send_header('Content-Disposition','attachment; filename="'+attachment+'"')
   self.end_headers()
@@ -109,6 +109,8 @@ class Handler(BaseHTTPRequestHandler):
   try:
    url=urlsplit(self.path);p=url.path;q=parse_qs(url.query)
    if p=='/health':return self.answer(200,{'ok':True,'mode':'public'})
+   if p=='/auth/vk-bot':
+    return self.answer(200,(ROOT/'index.html').read_bytes(),'text/html; charset=utf-8')
    if p in ('/','/admin','/app.js','/style.css'):
     f={'/':'index.html','/admin':'index.html','/app.js':'app.js','/style.css':'style.css'}[p];ct={'index.html':'text/html','app.js':'application/javascript','style.css':'text/css'}[f];return self.answer(200,(ROOT/f).read_bytes(),ct+'; charset=utf-8')
    with connect() as c:
