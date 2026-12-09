@@ -45,6 +45,7 @@ def init():
   auth.schema(c)
   vk.publication_schema(c)
   vk.login_schema(c)
+  c.execute('CREATE TABLE IF NOT EXISTS mana_tg_moderation(nonce TEXT PRIMARY KEY,listing_id INTEGER NOT NULL UNIQUE REFERENCES listings(id) ON DELETE CASCADE)')
   if not c.execute("SELECT 1 FROM users WHERE role='admin'").fetchone():
    c.execute('INSERT INTO users(login,name,pass,role,created) VALUES(?,?,?,?,?)',('admin','Администратор',pw_hash(ADMIN_PASSWORD),'admin',int(time.time())))
 def safe_user(u):return {**{k:u[k] for k in ('id','login','name','role')},'phone_verified':bool(u['phone'])} if u else None
@@ -78,21 +79,76 @@ def listing(c,r,private=False):
  return d
 
 def tg_configured():
- return bool(os.getenv('MANA_TELEGRAM_BOT_TOKEN','').strip() and re.fullmatch(r'-?\d+',os.getenv('MANA_TELEGRAM_ADMIN_CHAT_ID','').strip()))
-def tg_notify(text):
- if not tg_configured():return False
+ return bool(os.getenv('MANA_TELEGRAM_BOT_TOKEN','').strip() and re.fullmatch(r'\d+',os.getenv('MANA_TELEGRAM_ADMIN_CHAT_ID','').strip()))
+def tg_secret():
+ return hmac.new(os.getenv('MANA_TELEGRAM_BOT_TOKEN','').strip().encode(),b'MANA moderation webhook v1',hashlib.sha256).hexdigest()
+def tg_api(method,data):
+ if not tg_configured():return None
  token=os.getenv('MANA_TELEGRAM_BOT_TOKEN','').strip()
- chat=os.getenv('MANA_TELEGRAM_ADMIN_CHAT_ID','').strip()
- if not re.fullmatch(r'\d+:[A-Za-z0-9_-]{25,100}',token):return False
- payload=json.dumps({'chat_id':chat,'text':text,'link_preview_options':{'is_disabled':True},'reply_markup':{'inline_keyboard':[[{'text':'Открыть модерацию MANA','url':'https://gid-market-kalmykia.onrender.com/admin'}]]}},ensure_ascii=False).encode()
+ if not re.fullmatch(r'\d+:[A-Za-z0-9_-]{25,100}',token):return None
  try:
-  req=HttpRequest('https://api.telegram.org/bot'+token+'/sendMessage',data=payload,headers={'Content-Type':'application/json'},method='POST')
-  with http_open(req,timeout=6) as r:ok=bool(json.loads(r.read(65536)).get('ok'))
-  print('MANA Telegram notification accepted' if ok else 'MANA Telegram notification rejected',flush=True);return ok
+  req=HttpRequest('https://api.telegram.org/bot'+token+'/'+method,data=json.dumps(data,ensure_ascii=False).encode(),headers={'Content-Type':'application/json'},method='POST')
+  with http_open(req,timeout=6) as r:result=json.loads(r.read(262144))
+  return result.get('result') if result.get('ok') else None
  except HTTPError as ex:
-  print('MANA Telegram notification failed HTTP '+str(ex.code),flush=True);return False
+  print('MANA Telegram '+method+' failed HTTP '+str(ex.code),flush=True)
  except Exception:
-  print('MANA Telegram notification failed',flush=True);return False
+  print('MANA Telegram '+method+' failed',flush=True)
+ return None
+def tg_keyboard(nonce=None):
+ rows=[]
+ if nonce:rows.append([{'text':'✅ Одобрить','callback_data':'mana:a:'+nonce},{'text':'❌ Отклонить','callback_data':'mana:r:'+nonce}])
+ rows.append([{'text':'Открыть модерацию MANA','url':'https://gid-market-kalmykia.onrender.com/admin'}])
+ return {'inline_keyboard':rows}
+def tg_notify(text,nonce=None):
+ result=tg_api('sendMessage',{'chat_id':os.getenv('MANA_TELEGRAM_ADMIN_CHAT_ID','').strip(),'text':text,'link_preview_options':{'is_disabled':True},'reply_markup':tg_keyboard(nonce)})
+ print('MANA Telegram notification accepted' if result else 'MANA Telegram notification rejected',flush=True)
+ return bool(result)
+def tg_setup():
+ if not tg_configured():return
+ ok=tg_api('setWebhook',{'url':'https://gid-market-kalmykia.onrender.com/api/telegram/webhook','secret_token':tg_secret(),'allowed_updates':['callback_query','message'],'max_connections':4})
+ print('MANA Telegram moderation webhook ready' if ok else 'MANA Telegram moderation webhook setup failed',flush=True)
+def tg_callback(handler):
+ if not tg_configured() or not hmac.compare_digest(handler.headers.get('X-Telegram-Bot-Api-Secret-Token',''),tg_secret()):return handler.error(403,'Forbidden')
+ try:
+  n=int(handler.headers.get('Content-Length','0'))
+  if not 0<n<=262144:return handler.error(400,'Invalid request')
+  event=json.loads(handler.rfile.read(n))
+  if not isinstance(event,dict):return handler.error(400,'Invalid request')
+  admin=os.getenv('MANA_TELEGRAM_ADMIN_CHAT_ID','').strip()
+  query=event.get('callback_query')
+  if isinstance(query,dict):
+   qid=str(query.get('id',''))
+   msg=query.get('message') or {};chat=msg.get('chat') or {};sender=query.get('from') or {}
+   if str(sender.get('id'))!=admin or str(chat.get('id'))!=admin or chat.get('type')!='private':
+    tg_api('answerCallbackQuery',{'callback_query_id':qid,'text':'Нет доступа','show_alert':True});return handler.answer(200,{'ok':True})
+   m=re.fullmatch(r'mana:([ar]):([a-f0-9]{32})',str(query.get('data','')))
+   if not m:return handler.answer(200,{'ok':True})
+   status='active' if m[1]=='a' else 'rejected';changed=False;lid=None
+   with connect() as c:
+    c.execute('BEGIN IMMEDIATE')
+    row=c.execute('SELECT l.id,l.status FROM mana_tg_moderation t JOIN listings l ON l.id=t.listing_id WHERE t.nonce=?',(m[2],)).fetchone()
+    if row and row['status']=='pending':
+     lid=row['id'];changed=bool(c.execute("UPDATE listings SET status=?,reason=? WHERE id=? AND status='pending'",(status,'' if status=='active' else 'Отклонено модератором',lid)).rowcount)
+    if row:c.execute('DELETE FROM mana_tg_moderation WHERE nonce=?',(m[2],))
+    c.commit()
+    notice=('✅ Объявление одобрено' if status=='active' else '❌ Объявление отклонено') if changed else 'Заявка уже обработана или недоступна'
+    tg_api('answerCallbackQuery',{'callback_query_id':qid,'text':notice,'show_alert':not changed})
+    old=str(msg.get('text') or 'MANA — заявка')
+    new=old.rsplit('\n\nСтатус:',1)[0]+'\n\n'+notice
+    tg_api('editMessageText',{'chat_id':admin,'message_id':msg.get('message_id'),'text':new[:4096],'reply_markup':tg_keyboard(),'link_preview_options':{'is_disabled':True}})
+    if changed:
+     print('MANA Telegram moderation '+status,flush=True)
+     try:vk.moderation_notice(c,lid)
+     except Exception:print('MANA VK notification failed',flush=True)
+  elif isinstance(event.get('message'),dict):
+   msg=event['message'];chat=msg.get('chat') or {};sender=msg.get('from') or {}
+   if str(chat.get('id'))==admin and str(sender.get('id'))==admin and chat.get('type')=='private' and str(msg.get('text','')).split(' ',1)[0]=='/start':
+    tg_notify('MANA — уведомления администратора.\nНовые заявки появятся здесь с кнопками модерации.')
+  return handler.answer(200,{'ok':True})
+ except (ValueError,TypeError,KeyError):return handler.error(400,'Invalid request')
+ except Exception:
+  print('MANA Telegram callback failed',flush=True);return handler.error(503,'Temporarily unavailable')
 
 class Handler(BaseHTTPRequestHandler):
  def log_message(self,fmt,*args):pass
@@ -200,6 +256,7 @@ class Handler(BaseHTTPRequestHandler):
   except (ValueError,TypeError):return self.error(400,'Некорректный запрос')
   except Exception as e:print(type(e).__name__,flush=True);return self.error(500,'Ошибка сервера')
  def do_POST(self):
+  if urlsplit(self.path).path=='/api/telegram/webhook':return tg_callback(self)
   if urlsplit(self.path).path=='/api/vk/webhook':return vk.callback(self,connect)
   try:
    p=urlsplit(self.path).path
@@ -309,8 +366,9 @@ class Handler(BaseHTTPRequestHandler):
      images=[decode_photo(x) for x in photos];lid=c.execute('INSERT INTO listings(user_id,title,category,district,locality,price,description,contact,created) VALUES(?,?,?,?,?,?,?,?,?)',(u['id'],title,cat,district,locality,price,desc,contact,now)).lastrowid
      provider=storage.active(c)
      values=[(lid,*storage.write(provider,x)) for x in images]
-     c.executemany('INSERT INTO photos(listing_id,data,provider,object_key,size,digest) VALUES(?,?,?,?,?,?)',values);c.commit()
-     tg_notify('🆕 MANA — новая заявка №'+str(lid)+'\n\n'+title+'\nЦена: '+format(price,',').replace(',',' ')+' ₽\nКатегория: '+cat+'\nРайон: '+district+'\nНаселённый пункт: '+locality+'\nФото: '+str(len(images))+'\n\nСтатус: ожидает модерации')
+     c.executemany('INSERT INTO photos(listing_id,data,provider,object_key,size,digest) VALUES(?,?,?,?,?,?)',values)
+     nonce=secrets.token_hex(16);c.execute('INSERT INTO mana_tg_moderation VALUES(?,?)',(nonce,lid));c.commit()
+     tg_notify('🆕 MANA — новая заявка №'+str(lid)+'\n\n'+title+'\nЦена: '+format(price,',').replace(',',' ')+' ₽\nКатегория: '+cat+'\nРайон: '+district+'\nНаселённый пункт: '+locality+'\nФото: '+str(len(images))+'\n\nСтатус: ожидает модерации',nonce)
      return self.answer(201,{'id':lid,'status':'pending'})
     if p=='/api/favorite':
      lid=int(d['id']);row=c.execute("SELECT 1 FROM listings l JOIN users u ON u.id=l.user_id WHERE l.id=? AND l.status='active' AND u.blocked=0",(lid,)).fetchone()
@@ -348,7 +406,7 @@ class Handler(BaseHTTPRequestHandler):
       status=d.get('status');reason=field(d,'reason',0,500)
       if status not in ('active','rejected','archived','pending'):raise ValueError('Неверный статус')
       old=c.execute('SELECT status FROM listings WHERE id=?',(lid,)).fetchone()
-      c.execute('UPDATE listings SET status=?,reason=? WHERE id=?',(status,reason,lid));c.commit()
+      c.execute('UPDATE listings SET status=?,reason=? WHERE id=?',(status,reason,lid));c.execute('DELETE FROM mana_tg_moderation WHERE listing_id=?',(lid,));c.commit()
       if old and old['status']!=status:
        try:vk.moderation_notice(c,lid)
        except Exception:print('MANA VK notification failed',flush=True)
@@ -369,4 +427,4 @@ class Handler(BaseHTTPRequestHandler):
   except (ValueError,KeyError,TypeError) as e:return self.error(400,str(e) if isinstance(e,ValueError) else 'Проверьте данные')
   except Exception as e:print(type(e).__name__,flush=True);return self.error(500,'Ошибка сервера')
 if __name__=='__main__':
- init();print('MANA public access ready',flush=True);ThreadingHTTPServer((HOST,PORT),Handler).serve_forever()
+ init();httpd=ThreadingHTTPServer((HOST,PORT),Handler);threading.Thread(target=tg_setup,daemon=True).start();print('MANA public access ready',flush=True);httpd.serve_forever()
