@@ -42,6 +42,7 @@ def init():
   storage.schema(c)
   auth.schema(c)
   vk.publication_schema(c)
+  vk.login_schema(c)
   if not c.execute("SELECT 1 FROM users WHERE role='admin'").fetchone():
    c.execute('INSERT INTO users(login,name,pass,role,created) VALUES(?,?,?,?,?)',('admin','Администратор',pw_hash(ADMIN_PASSWORD),'admin',int(time.time())))
 def safe_user(u):return {**{k:u[k] for k in ('id','login','name','role')},'phone_verified':bool(u['phone'])} if u else None
@@ -112,7 +113,7 @@ class Handler(BaseHTTPRequestHandler):
     f={'/':'index.html','/admin':'index.html','/app.js':'app.js','/style.css':'style.css'}[p];ct={'index.html':'text/html','app.js':'application/javascript','style.css':'text/css'}[f];return self.answer(200,(ROOT/f).read_bytes(),ct+'; charset=utf-8')
    with connect() as c:
     u=self.user(c)
-    if p=='/api/meta':return self.answer(200,{'districts':DISTRICTS,'categories':CATS,'user':safe_user(u),'auth':auth.capabilities()})
+    if p=='/api/meta':return self.answer(200,{'districts':DISTRICTS,'categories':CATS,'user':safe_user(u),'auth':{**auth.capabilities(),'vk_bot':vk.ready()},'connections':vk.connections(c,u)})
     if p in ('/auth/telegram/callback','/auth/vk/callback'):
      provider=p.split('/')[2]
      try:
@@ -166,7 +167,7 @@ class Handler(BaseHTTPRequestHandler):
   except (ValueError,TypeError):return self.error(400,'Некорректный запрос')
   except Exception as e:print(type(e).__name__,flush=True);return self.error(500,'Ошибка сервера')
  def do_POST(self):
-  if urlsplit(self.path).path=='/api/vk/webhook':return vk.callback(self)
+  if urlsplit(self.path).path=='/api/vk/webhook':return vk.callback(self,connect)
   try:
    p=urlsplit(self.path).path
    if self.headers.get('X-GID-Request')!='1' or not self.headers.get('Content-Type','').startswith('application/json'):return self.error(403,'Недопустимый запрос')
@@ -178,6 +179,22 @@ class Handler(BaseHTTPRequestHandler):
    if not isinstance(d,dict):raise ValueError('Неверный формат')
    with connect() as c:
     u=self.user(c);now=int(time.time())
+    if p=='/api/auth/vk-bot/consume':
+     if not throttle(('vk-login',self.client_address[0]),30,600):return self.error(429,'Повторите позже')
+     user,target=vk.consume_login(c,d.get('token'),u,pw_hash)
+     return self.answer(200,{'user':safe_user(user),'target':target,'connections':vk.connections(c,user)},cookie=self.session(c,user))
+    if p=='/api/auth/vk-bot/pair':
+     self.require(u)
+     if not vk.ready():raise ValueError('Бот недоступен')
+     if not throttle(('vk-pair',u['id']),5,600):return self.error(429,'Повторите позже')
+     token=SimpleCookie(self.headers.get('Cookie',''))['gid_market_session'].value
+     return self.answer(200,{'code':vk.pairing(c,u,hashlib.sha256(token.encode()).hexdigest())})
+    if p=='/api/profile/notifications':
+     self.require(u)
+     if u['role']!='user' or not c.execute("SELECT 1 FROM mana_identity WHERE user_id=? AND provider='vk_bot'",(u['id'],)).fetchone():raise PermissionError('Сначала привяжите бота ВК')
+     if type(d.get('enabled')) is not bool:raise ValueError('Неверный параметр')
+     c.execute('INSERT OR REPLACE INTO mana_vk_notify VALUES(?,?)',(u['id'],int(d['enabled'])));c.commit()
+     return self.answer(200,{'connections':vk.connections(c,u)})
     if p=='/api/auth/sms/start':
      if not throttle(('sms-start',self.client_address[0]),15,600):return self.error(429,'Повторите позже')
      if d.get('purpose')=='link':
@@ -279,7 +296,12 @@ class Handler(BaseHTTPRequestHandler):
      if p=='/api/admin/moderate':
       status=d.get('status');reason=field(d,'reason',0,500)
       if status not in ('active','rejected','archived','pending'):raise ValueError('Неверный статус')
-      c.execute('UPDATE listings SET status=?,reason=? WHERE id=?',(status,reason,lid))
+      old=c.execute('SELECT status FROM listings WHERE id=?',(lid,)).fetchone()
+      c.execute('UPDATE listings SET status=?,reason=? WHERE id=?',(status,reason,lid));c.commit()
+      if old and old['status']!=status:
+       try:vk.moderation_notice(c,lid)
+       except Exception:print('MANA VK notification failed',flush=True)
+      return self.answer(200,{'ok':True})
      elif p=='/api/admin/block':
       if type(d.get('blocked'))!=bool:raise ValueError('Неверный статус')
       c.execute("UPDATE users SET blocked=? WHERE id=? AND role!='admin'",(int(d['blocked']),lid))

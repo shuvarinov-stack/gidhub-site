@@ -1,5 +1,5 @@
 """MANA VK community callback. Never logs credentials or message contents."""
-import os,json,hmac,hashlib,time
+import os,json,hmac,hashlib,time,re
 from urllib.parse import urlencode,urlsplit
 import secrets
 from urllib.request import Request,urlopen
@@ -21,26 +21,43 @@ def api(method,params,token=None):
   print('MANA VK API error code='+str(obj['error'].get('error_code','unknown')),flush=True)
   raise VKError(obj['error'].get('error_code','unknown'))
  return obj['response']
-def reply(event):
+def reply(event,connect):
  obj=event.get('object',{});msg=obj.get('message',{})
  peer=msg.get('peer_id');sender=msg.get('from_id')
  if not isinstance(peer,int) or not isinstance(sender,int) or peer!=sender or not 0<peer<2000000000 or msg.get('out'):return
  text=str(msg.get('text','')).strip().casefold().strip('!?. ,')
+ if text.startswith('привязать '):
+  try:
+   with connect() as c:bind(c,text.split(' ',1)[1],str(sender))
+   answer='ВКонтакте привязан. Обновите личный кабинет MANA.'
+  except ValueError as ex:answer=str(ex)
+  eid=str(event.get('event_id') or str(peer)+':'+str(msg.get('id')));rid=int.from_bytes(hashlib.sha256(eid.encode()).digest()[:4],'big')&0x7fffffff
+  api('messages.send',{'peer_id':peer,'random_id':rid or 1,'message':answer});return
  # Recognize common greetings and the existing MANA menu commands.
  if text in ('mana','мана','/mana','меню mana','меню мана','привет','здравствуйте','здравствуй','начать','старт','/start','меню','добрый день','доброе утро','добрый вечер'):
   answer='Добро пожаловать в MANA — объявления Калмыкии!\n\nВыберите действие ниже.'
  elif text in ('каталог mana','каталог мана','каталог','поиск','🔍 поиск'):
   answer='Свежие объявления по всей Калмыкии: '+SITE
  elif text in ('подать mana','подать мана','подать объявление','разместить объявление','📝 разместить объявление'):
-  answer='Войдите на сайт и подайте объявление. После проверки оно появится в каталоге: '+SITE+'/#post'
+  answer='Нажмите «Подать объявление» и подтвердите вход. После проверки объявление появится в каталоге.'
  elif text in ('помощь mana','помощь мана','помощь','поддержка'):
   answer='MANA — местная доска объявлений. Каталог, личный кабинет и подача объявлений: '+SITE
+ elif text in ('войти','личный кабинет','мои объявления'):
+  answer='Откройте личный кабинет MANA.'
  else:return
- buttons={'inline':True,'buttons':[[{'action':{'type':'open_link','link':SITE,'label':'Каталог MANA'}}],[{'action':{'type':'open_link','link':SITE+'/#post','label':'Подать объявление'}}],[{'action':{'type':'open_link','link':SITE+'/#mine','label':'Личный кабинет'}}]]}
+ name='Пользователь ВК '+str(sender)
+ try:
+  info=api('users.get',{'user_ids':sender})[0]
+  if int(info['id'])==sender:name=(str(info.get('first_name',''))+' '+str(info.get('last_name',''))).strip()[:60] or name
+ except Exception:pass
+ with connect() as c:
+  mine=issue_login(c,str(sender),name,'mine');post=issue_login(c,str(sender),name,'post')
+ answer+='\n\nПерсональные ссылки действуют 10 минут. Не пересылайте их другим.'
+ buttons={'inline':True,'buttons':[[{'action':{'type':'open_link','link':SITE,'label':'Каталог MANA'}}],[{'action':{'type':'open_link','link':SITE+'/#vk-login/'+post,'label':'Подать объявление'}}],[{'action':{'type':'open_link','link':SITE+'/#vk-login/'+mine,'label':'Войти / личный кабинет'}}]]}
  eid=str(event.get('event_id') or str(peer)+':'+str(msg.get('id')))
  rid=int.from_bytes(hashlib.sha256(eid.encode()).digest()[:4],'big')&0x7fffffff
  api('messages.send',{'peer_id':peer,'random_id':rid or 1,'message':answer,'keyboard':json.dumps(buttons,ensure_ascii=False)})
-def callback(handler):
+def callback(handler,connect):
  try:
   n=int(handler.headers.get('Content-Length','0'))
   if not 0<n<=262144:return handler.error(400,'Invalid request')
@@ -50,7 +67,7 @@ def callback(handler):
   if event.get('type')=='confirmation':
    print('MANA VK confirmation accepted',flush=True);return handler.answer(200,CONFIRM,'text/plain; charset=utf-8')
   if event.get('type')=='message_new':
-   try:reply(event)
+   try:reply(event,connect)
    except Exception:
     print('MANA VK reply failed',flush=True);return handler.error(503,'VK temporarily unavailable')
   return handler.answer(200,'ok','text/plain; charset=utf-8')
@@ -115,3 +132,58 @@ def publish(c,lid,with_photos,read_photo):
  c.execute("UPDATE mana_vk_posts SET state='published',post_id=?,photo_count=? WHERE listing_id=?",(post_id,len(attachments),lid));c.commit()
  print('MANA VK wall post accepted: '+str(post_id),flush=True)
  return publication_status(c,lid)
+
+def login_schema(c):
+ c.executescript("""
+ CREATE TABLE IF NOT EXISTS mana_vk_login(token TEXT PRIMARY KEY,subject TEXT NOT NULL,name TEXT NOT NULL,target TEXT NOT NULL,expiry INTEGER NOT NULL);
+ CREATE INDEX IF NOT EXISTS mana_vk_login_subject ON mana_vk_login(subject,expiry);
+ CREATE TABLE IF NOT EXISTS mana_vk_pair(token TEXT PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,session_hash TEXT NOT NULL,expiry INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS mana_vk_notify(user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,enabled INTEGER NOT NULL DEFAULT 0);
+ """)
+def digest(s):return hashlib.sha256(s.encode()).hexdigest()
+def issue_login(c,subject,name,target):
+ now=int(time.time());raw=secrets.token_urlsafe(32)
+ c.execute('DELETE FROM mana_vk_login WHERE expiry<?',(now,))
+ if c.execute('SELECT count(*) FROM mana_vk_login WHERE subject=?',(subject,)).fetchone()[0]>=20:
+  c.execute('DELETE FROM mana_vk_login WHERE subject=?',(subject,))
+ c.execute('INSERT INTO mana_vk_login VALUES(?,?,?,?,?)',(digest(raw),subject,name[:60],target,now+600));c.commit();return raw
+def consume_login(c,raw,current,pw_hash):
+ if not isinstance(raw,str) or not re.fullmatch(r'[A-Za-z0-9_-]{43}',raw):raise ValueError('Ссылка недействительна')
+ now=int(time.time());c.execute('BEGIN IMMEDIATE')
+ row=c.execute('SELECT * FROM mana_vk_login WHERE token=? AND expiry>?',(digest(raw),now)).fetchone()
+ if not row:raise ValueError('Ссылка истекла или уже использована. Напишите MANA боту.')
+ user=c.execute("SELECT u.* FROM users u JOIN mana_identity i ON i.user_id=u.id WHERE i.provider='vk_bot' AND i.subject=?",(row['subject'],)).fetchone()
+ if current and (not user or current['id']!=user['id']):raise ValueError('Вы вошли в другой аккаунт. Выйдите или привяжите ВК в профиле.')
+ if not user:
+  uid=c.execute('INSERT INTO users(login,name,pass,created) VALUES(?,?,?,?)',('vkbot_'+secrets.token_hex(12),row['name'],pw_hash(secrets.token_urlsafe(48)),now)).lastrowid
+  c.execute('INSERT INTO mana_identity VALUES(?,?,?)',('vk_bot',row['subject'],uid))
+  user=c.execute('SELECT * FROM users WHERE id=?',(uid,)).fetchone()
+ if user['role']!='user' or user['blocked']:raise PermissionError('Аккаунт недоступен')
+ c.execute('DELETE FROM mana_vk_login WHERE subject=?',(row['subject'],))
+ return user,row['target']
+def pairing(c,user,session_hash):
+ if not user or user['role']!='user':raise PermissionError('Недоступно')
+ now=int(time.time());raw=secrets.token_hex(16)
+ c.execute('DELETE FROM mana_vk_pair WHERE expiry<? OR user_id=?',(now,user['id']))
+ c.execute('INSERT INTO mana_vk_pair VALUES(?,?,?,?)',(digest(raw),user['id'],session_hash,now+600));c.commit();return raw
+def bind(c,raw,subject):
+ if not re.fullmatch('[a-f0-9]{32}',raw):raise ValueError('Неверный код')
+ now=int(time.time());c.execute('BEGIN IMMEDIATE')
+ r=c.execute("SELECT p.user_id FROM mana_vk_pair p JOIN sessions s ON s.token=p.session_hash AND s.user_id=p.user_id JOIN users u ON u.id=p.user_id WHERE p.token=? AND p.expiry>? AND s.expiry>? AND u.role='user' AND u.blocked=0",(digest(raw),now,now)).fetchone()
+ if not r:raise ValueError('Код истёк. Создайте новый в личном кабинете MANA.')
+ uid=r['user_id']
+ old=c.execute("SELECT user_id FROM mana_identity WHERE provider='vk_bot' AND subject=?",(subject,)).fetchone()
+ existing=c.execute("SELECT subject FROM mana_identity WHERE provider='vk_bot' AND user_id=?",(uid,)).fetchone()
+ if (old and old['user_id']!=uid) or (existing and existing['subject']!=subject):raise ValueError('Аккаунт уже связан с другой учётной записью.')
+ c.execute('INSERT OR IGNORE INTO mana_identity VALUES(?,?,?)',('vk_bot',subject,uid))
+ c.execute('DELETE FROM mana_vk_pair WHERE user_id=?',(uid,));c.execute('DELETE FROM mana_vk_login WHERE subject=?',(subject,));c.commit()
+def connections(c,user):
+ if not user:return None
+ providers=[r[0] for r in c.execute('SELECT provider FROM mana_identity WHERE user_id=?',(user['id'],))]
+ n=c.execute('SELECT enabled FROM mana_vk_notify WHERE user_id=?',(user['id'],)).fetchone()
+ return {'providers':providers,'vk_notifications':bool(n and n[0])}
+def moderation_notice(c,lid):
+ r=c.execute("SELECT i.subject,l.title,l.status FROM listings l JOIN mana_identity i ON i.user_id=l.user_id AND i.provider='vk_bot' JOIN mana_vk_notify n ON n.user_id=l.user_id AND n.enabled=1 JOIN users u ON u.id=l.user_id AND u.blocked=0 WHERE l.id=?",(lid,)).fetchone()
+ if not r:return
+ status={'active':'одобрено','rejected':'отклонено','archived':'снято с публикации'}.get(r['status'])
+ if status:api('messages.send',{'peer_id':int(r['subject']),'random_id':secrets.randbelow(2147483646)+1,'message':'MANA: объявление «'+r['title']+'» '+status+'.\n'+SITE+'/#mine'})

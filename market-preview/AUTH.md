@@ -3,3 +3,5 @@ Existing username/password registration stays available. Production activation r
 
 ## VK wall photo publishing
 Keep MANA_VK_GROUP_TOKEN for wall.post and bot. MANA_VK_WALL_USER_TOKEN must be an authorized user token issued for an application controlled by the owner, with verified photo-upload permission. Never use a third-party application's client ID or ordinary VK ID authentication token as a substitute. Store only in Render. No automatic post is sent when the photo upload fails. A successful post ID is not independent confirmation that all attachments are visible. Verify the published record manually.
+
+VK bot login: single-use random tokens in URL fragment, explicit confirmation, hashed tokens, ten-minute expiry, separate vk_bot identity. Existing accounts linked by pairing code bound to their current session. VK ID still requires app client ID; no automatic merge. Moderation notifications opt-in. Durable database required.
