@@ -404,6 +404,21 @@ class Handler(BaseHTTPRequestHandler):
      if p.endswith('/switch'):
       storage.switch(c,target);c.commit();return self.answer(200,storage.status(c))
      result=storage.migrate(c,target);c.commit();return self.answer(200,result)
+    if p=='/api/admin/security':
+     self.require(u,True)
+     if not throttle(('admin-security',u['id']),5,600):return self.error(429,'Слишком много попыток. Повторите позже')
+     login=field(d,'login',3,40).lower();old=field(d,'old',1,128);new=field(d,'new',0,128);confirm=field(d,'confirm',0,128)
+     if not re.fullmatch('[a-z0-9_.-]{3,40}',login) or re.fullmatch('[0-9.-]+',login):raise ValueError('Используйте латинские буквы, цифры, точку, дефис или подчёркивание')
+     if new!=confirm:raise ValueError('Новые пароли не совпадают')
+     if new and len(new)<12:raise ValueError('Новый пароль должен содержать не менее 12 символов')
+     c.execute('BEGIN IMMEDIATE')
+     current=c.execute("SELECT * FROM users WHERE id=? AND role='admin' AND blocked=0",(u['id'],)).fetchone()
+     if not current or not pw_ok(old,current['pass']):return self.error(401,'Неверный текущий пароль')
+     if login==current['login'] and (not new or new==old):return self.error(400,'Укажите новый логин или пароль')
+     if c.execute('SELECT 1 FROM users WHERE login=? AND id!=?',(login,u['id'])).fetchone():return self.error(409,'Логин уже занят')
+     c.execute('UPDATE users SET login=?,pass=? WHERE id=?',(login,pw_hash(new) if new else current['pass'],u['id']))
+     c.execute('DELETE FROM sessions WHERE user_id=?',(u['id'],));c.commit()
+     return self.answer(200,{'ok':True},cookie=self.cookie('',0))
     if p.startswith('/api/admin/'):
      self.require(u,True);lid=int(d['id'])
      if p=='/api/admin/moderate':
