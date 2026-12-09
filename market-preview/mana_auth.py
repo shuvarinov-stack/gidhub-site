@@ -21,6 +21,7 @@ def schema(c):
  CREATE TABLE IF NOT EXISTS mana_oauth(state TEXT PRIMARY KEY,provider TEXT NOT NULL,verifier TEXT NOT NULL,binding TEXT NOT NULL,expiry INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS mana_identity(provider TEXT NOT NULL,subject TEXT NOT NULL,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,PRIMARY KEY(provider,subject));
  ''')
+ if 'link_session' not in {r[1] for r in c.execute('PRAGMA table_info(mana_oauth)')}:c.execute("ALTER TABLE mana_oauth ADD COLUMN link_session TEXT NOT NULL DEFAULT ''")
 def phone(v):
  if not isinstance(v,str) or len(v)>32 or not re.fullmatch(r'[+0-9 ()-]+',v):raise ValueError('Введите российский мобильный номер')
  n=re.sub(r'\D','',v)
@@ -76,12 +77,12 @@ def consume_sms(c,d,purpose,u=None):
  c.execute('UPDATE mana_otp SET used=1 WHERE id=?',(cid,))
  # Successful verification is committed together with the account operation.
  return row['phone']
-def start_social(c,provider):
+def start_social(c,provider,link_session=''):
  if provider not in ('telegram','vk') or not capabilities().get(provider):raise ValueError('Сервис входа пока не подключён')
  state=secrets.token_urlsafe(32);binding=secrets.token_urlsafe(32);verifier=secrets.token_urlsafe(48);challenge=base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('=')
  now=int(time.time())
  c.execute('DELETE FROM mana_oauth WHERE expiry<?',(now,))
- c.execute('INSERT INTO mana_oauth VALUES(?,?,?,?,?)',(state,provider,verifier,digest(binding),now+600));c.commit()
+ c.execute('INSERT INTO mana_oauth(state,provider,verifier,binding,expiry,link_session) VALUES(?,?,?,?,?,?)',(state,provider,verifier,digest(binding),now+600,link_session));c.commit()
  params={'client_id':TG_ID if provider=='telegram' else VK_ID,'response_type':'code','redirect_uri':ORIGIN+'/auth/'+provider+'/callback','scope':'openid profile' if provider=='telegram' else 'vkid.personal_info','state':state,'code_challenge':challenge,'code_challenge_method':'S256'}
  endpoint='https://oauth.telegram.org/auth' if provider=='telegram' else 'https://id.vk.ru/authorize'
  return endpoint+'?'+urlencode(params),binding
@@ -116,4 +117,4 @@ def social_claim(c,provider,q,cookie):
   subject=str(info.get('user_id',''));name=(str(info.get('first_name',''))+' '+str(info.get('last_name',''))).strip() or 'Пользователь VK'
   if token.get('user_id') is not None and str(token['user_id'])!=subject:raise ValueError('Неверный профиль VK')
  if not subject or len(subject)>128:raise ValueError('Не удалось получить профиль')
- return subject,name[:60]
+ return subject,name[:60],row['link_session']

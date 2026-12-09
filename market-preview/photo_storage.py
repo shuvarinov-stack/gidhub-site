@@ -114,6 +114,8 @@ def backup(c):
    dest.execute("UPDATE photos SET data=?,provider='local',object_key='',size=?,digest=? WHERE id=?",(data,len(data),sha(data),row['id']))
   dest.execute("UPDATE market_storage_settings SET value='local' WHERE key='active'")
   dest.execute('DELETE FROM sessions')
+  for table in ('mana_oauth','mana_otp','mana_vk_login','mana_vk_pair'):
+   if dest.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(table,)).fetchone():dest.execute('DELETE FROM '+table)
   dest.commit()
   return dest.serialize()
  finally:dest.close()

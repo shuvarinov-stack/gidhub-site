@@ -117,9 +117,16 @@ class Handler(BaseHTTPRequestHandler):
     if p in ('/auth/telegram/callback','/auth/vk/callback'):
      provider=p.split('/')[2]
      try:
-      subject,name=auth.social_claim(c,provider,q,self.headers.get('Cookie',''))
+      subject,name,link_session=auth.social_claim(c,provider,q,self.headers.get('Cookie',''))
       c.execute('BEGIN IMMEDIATE')
       user=c.execute('SELECT u.* FROM users u JOIN mana_identity i ON i.user_id=u.id WHERE i.provider=? AND i.subject=?',(provider,subject)).fetchone()
+      if link_session:
+       owner=c.execute("SELECT u.* FROM users u JOIN sessions s ON s.user_id=u.id WHERE s.token=? AND s.expiry>? AND u.role='user' AND u.blocked=0",(link_session,int(time.time()))).fetchone()
+       if not owner or (user and user['id']!=owner['id']):raise ValueError('Нельзя объединять разные аккаунты автоматически')
+       previous=c.execute('SELECT subject FROM mana_identity WHERE provider=? AND user_id=?',(provider,owner['id'])).fetchone()
+       if previous and previous['subject']!=subject:raise ValueError('Этот способ входа уже привязан')
+       c.execute('INSERT OR IGNORE INTO mana_identity VALUES(?,?,?)',(provider,subject,owner['id']))
+       return self.redirect('/#mine',self.session(c,owner))
       if not user:
        login=provider+'_'+secrets.token_hex(10)
        uid=c.execute('INSERT INTO users(login,name,pass,created) VALUES(?,?,?,?)',(login,name,pw_hash(secrets.token_urlsafe(48)),int(time.time()))).lastrowid
@@ -233,7 +240,15 @@ class Handler(BaseHTTPRequestHandler):
      return self.answer(200,{'ok':True})
     if p=='/api/auth/social/start':
      if not throttle(('oauth-start',self.client_address[0]),30,600):return self.error(429,'Повторите позже')
-     url,binding=auth.start_social(c,field(d,'provider',2,20))
+     link_session=''
+     if d.get('link') is True:
+      self.require(u)
+      if u['role']!='user':raise PermissionError('Недоступно')
+      token=SimpleCookie(self.headers.get('Cookie',''))['gid_market_session'].value
+      link_session=hashlib.sha256(token.encode()).hexdigest()
+      recent=c.execute('SELECT expiry FROM sessions WHERE token=? AND user_id=?',(link_session,u['id'])).fetchone()
+      if not recent or recent['expiry']<now+604500:return self.error(403,'Для привязки выйдите и войдите заново, затем повторите')
+     url,binding=auth.start_social(c,field(d,'provider',2,20),link_session)
      return self.answer(200,{'url':url},cookie='mana_oauth='+binding+'; Path=/; HttpOnly; SameSite=Lax; Max-Age=600'+('; Secure' if SECURE else ''))
     if p in ('/api/login','/api/register'):
      login=field(d,'login',3,40).lower();password=field(d,'password',1,128)
