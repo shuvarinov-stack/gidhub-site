@@ -25,15 +25,15 @@ def reply(event):
  obj=event.get('object',{});msg=obj.get('message',{})
  peer=msg.get('peer_id');sender=msg.get('from_id')
  if not isinstance(peer,int) or not isinstance(sender,int) or peer!=sender or not 0<peer<2000000000 or msg.get('out'):return
- text=str(msg.get('text','')).strip().casefold()
- # Explicit keywords avoid interfering with the existing Robochat bot.
- if text in ('mana','мана','/mana','меню mana','меню мана'):
+ text=str(msg.get('text','')).strip().casefold().strip('!?. ,')
+ # Recognize common greetings and the existing MANA menu commands.
+ if text in ('mana','мана','/mana','меню mana','меню мана','привет','здравствуйте','здравствуй','начать','старт','/start','меню','добрый день','доброе утро','добрый вечер'):
   answer='Добро пожаловать в MANA — объявления Калмыкии!\n\nВыберите действие ниже.'
- elif text in ('каталог mana','каталог мана'):
+ elif text in ('каталог mana','каталог мана','каталог','поиск','🔍 поиск'):
   answer='Свежие объявления по всей Калмыкии: '+SITE
- elif text in ('подать mana','подать мана'):
+ elif text in ('подать mana','подать мана','подать объявление','разместить объявление','📝 разместить объявление'):
   answer='Войдите на сайт и подайте объявление. После проверки оно появится в каталоге: '+SITE+'/#post'
- elif text in ('помощь mana','помощь мана'):
+ elif text in ('помощь mana','помощь мана','помощь','поддержка'):
   answer='MANA — местная доска объявлений. Каталог, личный кабинет и подача объявлений: '+SITE
  else:return
  buttons={'inline':True,'buttons':[[{'action':{'type':'open_link','link':SITE,'label':'Каталог MANA'}}],[{'action':{'type':'open_link','link':SITE+'/#post','label':'Подать объявление'}}],[{'action':{'type':'open_link','link':SITE+'/#mine','label':'Личный кабинет'}}]]}
