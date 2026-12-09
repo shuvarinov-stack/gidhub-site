@@ -7,6 +7,8 @@ from PIL import Image,ImageOps
 import photo_storage as storage
 import mana_auth as auth
 import mana_vk as vk
+from urllib.request import Request as HttpRequest, urlopen as http_open
+from urllib.error import HTTPError
 ROOT=Path(__file__).parent
 DATA=Path(os.getenv('DATA_DIR',str(ROOT/'data')))
 DATA.mkdir(parents=True,exist_ok=True)
@@ -74,6 +76,24 @@ def listing(c,r,private=False):
  d=dict(r);d['photos']=[x[0] for x in c.execute('SELECT id FROM photos WHERE listing_id=? ORDER BY id',(r['id'],))]
  if not private:d.pop('reason',None)
  return d
+
+def tg_configured():
+ return bool(os.getenv('MANA_TELEGRAM_BOT_TOKEN','').strip() and re.fullmatch(r'-?\d+',os.getenv('MANA_TELEGRAM_ADMIN_CHAT_ID','').strip()))
+def tg_notify(text):
+ if not tg_configured():return False
+ token=os.getenv('MANA_TELEGRAM_BOT_TOKEN','').strip()
+ chat=os.getenv('MANA_TELEGRAM_ADMIN_CHAT_ID','').strip()
+ if not re.fullmatch(r'\d+:[A-Za-z0-9_-]{25,100}',token):return False
+ payload=json.dumps({'chat_id':chat,'text':text,'link_preview_options':{'is_disabled':True},'reply_markup':{'inline_keyboard':[[{'text':'Открыть модерацию MANA','url':'https://gid-market-kalmykia.onrender.com/admin'}]]}},ensure_ascii=False).encode()
+ try:
+  req=HttpRequest('https://api.telegram.org/bot'+token+'/sendMessage',data=payload,headers={'Content-Type':'application/json'},method='POST')
+  with http_open(req,timeout=6) as r:ok=bool(json.loads(r.read(65536)).get('ok'))
+  print('MANA Telegram notification accepted' if ok else 'MANA Telegram notification rejected',flush=True);return ok
+ except HTTPError as ex:
+  print('MANA Telegram notification failed HTTP '+str(ex.code),flush=True);return False
+ except Exception:
+  print('MANA Telegram notification failed',flush=True);return False
+
 class Handler(BaseHTTPRequestHandler):
  def log_message(self,fmt,*args):pass
  def answer(self,status,obj,ctype='application/json; charset=utf-8',cookie=None,attachment=None):
@@ -289,7 +309,9 @@ class Handler(BaseHTTPRequestHandler):
      images=[decode_photo(x) for x in photos];lid=c.execute('INSERT INTO listings(user_id,title,category,district,locality,price,description,contact,created) VALUES(?,?,?,?,?,?,?,?,?)',(u['id'],title,cat,district,locality,price,desc,contact,now)).lastrowid
      provider=storage.active(c)
      values=[(lid,*storage.write(provider,x)) for x in images]
-     c.executemany('INSERT INTO photos(listing_id,data,provider,object_key,size,digest) VALUES(?,?,?,?,?,?)',values);c.commit();return self.answer(201,{'id':lid,'status':'pending'})
+     c.executemany('INSERT INTO photos(listing_id,data,provider,object_key,size,digest) VALUES(?,?,?,?,?,?)',values);c.commit()
+     tg_notify('🆕 MANA — новая заявка №'+str(lid)+'\n\n'+title+'\nЦена: '+format(price,',').replace(',',' ')+' ₽\nКатегория: '+cat+'\nРайон: '+district+'\nНаселённый пункт: '+locality+'\nФото: '+str(len(images))+'\n\nСтатус: ожидает модерации')
+     return self.answer(201,{'id':lid,'status':'pending'})
     if p=='/api/favorite':
      lid=int(d['id']);row=c.execute("SELECT 1 FROM listings l JOIN users u ON u.id=l.user_id WHERE l.id=? AND l.status='active' AND u.blocked=0",(lid,)).fetchone()
      if not row:return self.error(404,'Нет объявления')
@@ -304,6 +326,12 @@ class Handler(BaseHTTPRequestHandler):
      lid=int(d['id']);reason=field(d,'reason',3,500)
      if not c.execute("SELECT 1 FROM listings WHERE id=? AND status='active'",(lid,)).fetchone():return self.error(404,'Нет объявления')
      c.execute('INSERT OR IGNORE INTO reports(user_id,listing_id,reason,created) VALUES(?,?,?,?)',(u['id'],lid,reason,now));c.commit();return self.answer(200,{'ok':True})
+    if p=='/api/admin/telegram/test':
+     self.require(u,True)
+     if not throttle(('telegram-test',u['id']),3,60):return self.error(429,'Повторите позже')
+     if not tg_configured():return self.error(400,'Telegram не настроен')
+     if not tg_notify('✅ MANA — проверка уведомлений. Новые заявки будут поступать сюда.'):return self.error(502,'Telegram не принял сообщение. Откройте бота @Mana08_bot и нажмите Start.')
+     return self.answer(200,{'ok':True})
     if p=='/api/admin/vk/publish':
      self.require(u,True);lid=int(d['id'])
      if type(d.get('with_photos')) is not bool:raise ValueError('Выберите вариант публикации')
