@@ -139,6 +139,7 @@ def login_schema(c):
  CREATE INDEX IF NOT EXISTS mana_vk_login_subject ON mana_vk_login(subject,expiry);
  CREATE TABLE IF NOT EXISTS mana_vk_pair(token TEXT PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,session_hash TEXT NOT NULL,expiry INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS mana_vk_notify(user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,enabled INTEGER NOT NULL DEFAULT 0);
+ CREATE TABLE IF NOT EXISTS mana_vk_avatar(user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,data BLOB NOT NULL,updated INTEGER NOT NULL);
  """)
 def digest(s):return hashlib.sha256(s.encode()).hexdigest()
 def issue_login(c,subject,name,target):
@@ -181,9 +182,39 @@ def connections(c,user):
  if not user:return None
  providers=[r[0] for r in c.execute('SELECT provider FROM mana_identity WHERE user_id=?',(user['id'],))]
  n=c.execute('SELECT enabled FROM mana_vk_notify WHERE user_id=?',(user['id'],)).fetchone()
- return {'providers':providers,'vk_notifications':bool(n and n[0])}
+ return {'providers':providers,'vk_notifications':bool(n and n[0]),'avatar':bool(c.execute('SELECT 1 FROM mana_vk_avatar WHERE user_id=?',(user['id'],)).fetchone())}
 def moderation_notice(c,lid):
  r=c.execute("SELECT i.subject,l.title,l.status FROM listings l JOIN mana_identity i ON i.user_id=l.user_id AND i.provider='vk_bot' JOIN mana_vk_notify n ON n.user_id=l.user_id AND n.enabled=1 JOIN users u ON u.id=l.user_id AND u.blocked=0 WHERE l.id=?",(lid,)).fetchone()
  if not r:return
  status={'active':'одобрено','rejected':'отклонено','archived':'снято с публикации'}.get(r['status'])
  if status:api('messages.send',{'peer_id':int(r['subject']),'random_id':secrets.randbelow(2147483646)+1,'message':'MANA: объявление «'+r['title']+'» '+status+'.\n'+SITE+'/#mine'})
+
+def refresh_avatar(c,user_id):
+ # Fetch only after the user confirms sign-in. Never trust a URL provided by the browser.
+ r=c.execute("SELECT subject FROM mana_identity WHERE user_id=? AND provider='vk_bot'",(user_id,)).fetchone()
+ if not r:return
+ try:
+  info=api('users.get',{'user_ids':r['subject'],'fields':'photo_200,photo_100,has_photo'})[0]
+  if str(info['id'])!=r['subject']:return
+  if info.get('has_photo')==0:
+   c.execute('DELETE FROM mana_vk_avatar WHERE user_id=?',(user_id,));c.commit();return
+  url=info.get('photo_200') or info.get('photo_100')
+  if not isinstance(url,str) or len(url)>4096:return
+  u=urlsplit(url)
+  hosts=('userapi.com','vkuserphoto.ru','vkuser.net','vk-cdn.net','vk.com','vk.ru')
+  if u.scheme!='https' or not u.hostname or u.username or u.password or u.port not in (None,443) or not any(u.hostname==h or u.hostname.endswith('.'+h) for h in hosts):return
+  from urllib.request import build_opener,HTTPRedirectHandler
+  class NoRedirect(HTTPRedirectHandler):
+   def redirect_request(self,*args,**kwargs):return None
+  with build_opener(NoRedirect()).open(Request(url,headers={'Accept':'image/*'}),timeout=5) as response:
+   raw=response.read(2000001)
+  if len(raw)>2000000:return
+  from PIL import Image,ImageOps
+  import io
+  with Image.open(io.BytesIO(raw)) as im:
+   if im.format not in ('JPEG','PNG','WEBP') or im.width*im.height>4000000:return
+   im=ImageOps.fit(ImageOps.exif_transpose(im).convert('RGB'),(200,200))
+   out=io.BytesIO();im.save(out,'JPEG',quality=85,optimize=True)
+  c.execute('INSERT OR REPLACE INTO mana_vk_avatar VALUES(?,?,?)',(user_id,out.getvalue(),int(time.time())));c.commit()
+ except Exception:
+  print('MANA VK avatar unavailable; sign-in preserved',flush=True)

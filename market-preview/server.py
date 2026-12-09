@@ -113,6 +113,10 @@ class Handler(BaseHTTPRequestHandler):
     f={'/':'index.html','/admin':'index.html','/app.js':'app.js','/style.css':'style.css'}[p];ct={'index.html':'text/html','app.js':'application/javascript','style.css':'text/css'}[f];return self.answer(200,(ROOT/f).read_bytes(),ct+'; charset=utf-8')
    with connect() as c:
     u=self.user(c)
+    if p=='/api/profile/avatar':
+     self.require(u);r=c.execute('SELECT data FROM mana_vk_avatar WHERE user_id=?',(u['id'],)).fetchone()
+     if not r:return self.error(404,'Нет аватарки')
+     return self.answer(200,r['data'],'image/jpeg')
     if p=='/api/meta':return self.answer(200,{'districts':DISTRICTS,'categories':CATS,'user':safe_user(u),'auth':{**auth.capabilities(),'vk_bot':vk.ready()},'connections':vk.connections(c,u)})
     if p in ('/auth/telegram/callback','/auth/vk/callback'):
      provider=p.split('/')[2]
@@ -189,7 +193,9 @@ class Handler(BaseHTTPRequestHandler):
     if p=='/api/auth/vk-bot/consume':
      if not throttle(('vk-login',self.client_address[0]),30,600):return self.error(429,'Повторите позже')
      user,target=vk.consume_login(c,d.get('token'),u,pw_hash)
-     return self.answer(200,{'user':safe_user(user),'target':target,'connections':vk.connections(c,user)},cookie=self.session(c,user))
+     cookie=self.session(c,user)
+     vk.refresh_avatar(c,user['id'])
+     return self.answer(200,{'user':safe_user(user),'target':target,'connections':vk.connections(c,user)},cookie=cookie)
     if p=='/api/auth/vk-bot/pair':
      self.require(u)
      if not vk.ready():raise ValueError('Бот недоступен')
