@@ -195,6 +195,15 @@ class Handler(BaseHTTPRequestHandler):
     f={'/':'index.html','/admin':'index.html','/app.js':'app.js','/style.css':'style.css'}[p];ct={'index.html':'text/html','app.js':'application/javascript','style.css':'text/css'}[f];return self.answer(200,(ROOT/f).read_bytes(),ct+'; charset=utf-8')
    with connect() as c:
     u=self.user(c)
+    if p=='/auth/vk-group':
+     if u:return self.redirect('/#mine')
+     if not auth.capabilities().get('vk'):
+      return self.redirect('https://vk.me/club238336738')
+     if not throttle(('vk-group-oauth',self.client_address[0]),30,600):return self.error(429,'Повторите позже')
+     url,binding=auth.start_social(c,'vk')
+     self.send_response(303);self.send_header('Location',url);self.send_header('Cache-Control','no-store');self.send_header('Referrer-Policy','no-referrer');self.send_header('Content-Length','0')
+     self.send_header('Set-Cookie','mana_oauth='+binding+'; Path=/; HttpOnly; SameSite=Lax; Max-Age=600'+('; Secure' if SECURE else ''))
+     self.end_headers();return
     if p=='/api/profile/avatar':
      self.require(u);r=c.execute('SELECT data FROM mana_vk_avatar WHERE user_id=?',(u['id'],)).fetchone()
      if not r:return self.error(404,'Нет аватарки')
@@ -203,7 +212,7 @@ class Handler(BaseHTTPRequestHandler):
     if p in ('/auth/telegram/callback','/auth/vk/callback'):
      provider=p.split('/')[2]
      try:
-      subject,name,link_session=auth.social_claim(c,provider,q,self.headers.get('Cookie',''))
+      subject,name,link_session,avatar=auth.social_claim(c,provider,q,self.headers.get('Cookie',''))
       c.execute('BEGIN IMMEDIATE')
       user=c.execute('SELECT u.* FROM users u JOIN mana_identity i ON i.user_id=u.id WHERE i.provider=? AND i.subject=?',(provider,subject)).fetchone()
       if link_session:
@@ -212,14 +221,18 @@ class Handler(BaseHTTPRequestHandler):
        previous=c.execute('SELECT subject FROM mana_identity WHERE provider=? AND user_id=?',(provider,owner['id'])).fetchone()
        if previous and previous['subject']!=subject:raise ValueError('Этот способ входа уже привязан')
        c.execute('INSERT OR IGNORE INTO mana_identity VALUES(?,?,?)',(provider,subject,owner['id']))
-       return self.redirect('/#mine',self.session(c,owner))
+       cookie=self.session(c,owner)
+       if provider=='vk' and avatar:vk.save_avatar(c,owner['id'],avatar)
+       return self.redirect('/#mine',cookie)
       if not user:
        login=provider+'_'+secrets.token_hex(10)
        uid=c.execute('INSERT INTO users(login,name,pass,created) VALUES(?,?,?,?)',(login,name,pw_hash(secrets.token_urlsafe(48)),int(time.time()))).lastrowid
        c.execute('INSERT INTO mana_identity VALUES(?,?,?)',(provider,subject,uid))
        user=c.execute('SELECT * FROM users WHERE id=?',(uid,)).fetchone()
       if user['role']!='user' or user['blocked']:raise PermissionError('Аккаунт недоступен')
-      return self.redirect('/#mine',self.session(c,user))
+      cookie=self.session(c,user)
+      if provider=='vk' and avatar:vk.save_avatar(c,user['id'],avatar)
+      return self.redirect('/#mine',cookie)
      except Exception:
       c.rollback();return self.redirect('/#auth-error')
     if p=='/api/listings':
