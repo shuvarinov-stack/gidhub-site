@@ -52,7 +52,7 @@ def reply(event,connect):
  except Exception:pass
  with connect() as c:
   mine=issue_login(c,str(sender),name,'mine');post=issue_login(c,str(sender),name,'post')
- answer+='\n\nПерсональные ссылки действуют 10 минут. Не пересылайте их другим.'
+ answer+='\n\nПерсональные ссылки действуют 30 минут. Каждая кнопка работает отдельно. Не пересылайте ссылки другим.'
  buttons={'inline':True,'buttons':[[{'action':{'type':'open_link','link':SITE,'label':'Каталог MANA'}}],[{'action':{'type':'open_link','link':SITE+'/auth/vk-bot?ticket='+post,'label':'Подать объявление'}}],[{'action':{'type':'open_link','link':SITE+'/auth/vk-bot?ticket='+mine,'label':'Войти / личный кабинет'}}]]}
  eid=str(event.get('event_id') or str(peer)+':'+str(msg.get('id')))
  rid=int.from_bytes(hashlib.sha256(eid.encode()).digest()[:4],'big')&0x7fffffff
@@ -147,7 +147,7 @@ def issue_login(c,subject,name,target):
  c.execute('DELETE FROM mana_vk_login WHERE expiry<?',(now,))
  if c.execute('SELECT count(*) FROM mana_vk_login WHERE subject=?',(subject,)).fetchone()[0]>=20:
   c.execute('DELETE FROM mana_vk_login WHERE subject=?',(subject,))
- c.execute('INSERT INTO mana_vk_login VALUES(?,?,?,?,?)',(digest(raw),subject,name[:60],target,now+600));c.commit();return raw
+ c.execute('INSERT INTO mana_vk_login VALUES(?,?,?,?,?)',(digest(raw),subject,name[:60],target,now+1800));c.commit();return raw
 def consume_login(c,raw,current,pw_hash):
  if not isinstance(raw,str) or not re.fullmatch(r'[A-Za-z0-9_-]{43}',raw):raise ValueError('Ссылка недействительна')
  now=int(time.time());c.execute('BEGIN IMMEDIATE')
@@ -160,7 +160,7 @@ def consume_login(c,raw,current,pw_hash):
   c.execute('INSERT INTO mana_identity VALUES(?,?,?)',('vk_bot',row['subject'],uid))
   user=c.execute('SELECT * FROM users WHERE id=?',(uid,)).fetchone()
  if user['role']!='user' or user['blocked']:raise PermissionError('Аккаунт недоступен')
- c.execute('DELETE FROM mana_vk_login WHERE subject=?',(row['subject'],))
+ c.execute('DELETE FROM mana_vk_login WHERE token=?',(digest(raw),))
  return user,row['target']
 def pairing(c,user,session_hash):
  if not user or user['role']!='user':raise PermissionError('Недоступно')
@@ -198,7 +198,13 @@ def refresh_avatar(c,user_id):
   if str(info['id'])!=r['subject']:return
   if info.get('has_photo')==0:
    c.execute('DELETE FROM mana_vk_avatar WHERE user_id=?',(user_id,));c.commit();return
-  url=info.get('photo_200') or info.get('photo_100')
+  save_avatar(c,user_id,info.get('photo_200') or info.get('photo_100'))
+ except Exception:
+  print('MANA VK avatar unavailable; sign-in preserved',flush=True)
+
+def save_avatar(c,user_id,url):
+ # Accept only profile URLs obtained from a verified VK API response, not from a browser.
+ try:
   if not isinstance(url,str) or len(url)>4096:return
   u=urlsplit(url)
   hosts=('userapi.com','vkuserphoto.ru','vkuser.net','vk-cdn.net','vk.com','vk.ru')
