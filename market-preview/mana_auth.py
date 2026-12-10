@@ -99,6 +99,7 @@ def social_claim(c,provider,q,cookie):
   c.rollback();raise ValueError('Проверка запроса входа не пройдена')
  c.execute('DELETE FROM mana_oauth WHERE state=?',(state,));c.commit()
  params={'grant_type':'authorization_code','code':code,'redirect_uri':ORIGIN+'/auth/'+provider+'/callback','code_verifier':row['verifier'],'client_id':TG_ID if provider=='telegram' else VK_ID}
+ avatar=None
  if provider=='telegram':
   credentials=base64.b64encode((TG_ID+':'+TG_SECRET).encode()).decode()
   token=post_json('https://oauth.telegram.org/token',params,{'Authorization':'Basic '+credentials})
@@ -116,5 +117,6 @@ def social_claim(c,provider,q,cookie):
   info=profile.get('user',{})
   subject=str(info.get('user_id',''));name=(str(info.get('first_name',''))+' '+str(info.get('last_name',''))).strip() or 'Пользователь VK'
   if token.get('user_id') is not None and str(token['user_id'])!=subject:raise ValueError('Неверный профиль VK')
+  avatar=info.get('avatar')
  if not subject or len(subject)>128:raise ValueError('Не удалось получить профиль')
- return subject,name[:60],row['link_session']
+ return subject,name[:60],row['link_session'],avatar
