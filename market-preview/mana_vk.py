@@ -51,9 +51,9 @@ def reply(event,connect):
   if int(info['id'])==sender:name=(str(info.get('first_name',''))+' '+str(info.get('last_name',''))).strip()[:60] or name
  except Exception:pass
  with connect() as c:
-  mine=issue_login(c,str(sender),name,'mine');post=issue_login(c,str(sender),name,'post')
+  mine=issue_login(c,str(sender),name,'mine');post=issue_login(c,str(sender),name,'post');catalog=issue_login(c,str(sender),name,'home')
  answer+='\n\nПерсональные ссылки действуют 30 минут. Каждая кнопка работает отдельно. Не пересылайте ссылки другим.'
- buttons={'inline':True,'buttons':[[{'action':{'type':'open_link','link':SITE,'label':'Каталог MANA'}}],[{'action':{'type':'open_link','link':SITE+'/auth/vk-bot?ticket='+post,'label':'Подать объявление'}}],[{'action':{'type':'open_link','link':SITE+'/auth/vk-bot?ticket='+mine,'label':'Войти / личный кабинет'}}]]}
+ buttons={'inline':True,'buttons':[[{'action':{'type':'open_link','link':SITE+'/auth/vk-bot?ticket='+catalog,'label':'Каталог MANA'}}],[{'action':{'type':'open_link','link':SITE+'/auth/vk-bot?ticket='+post,'label':'Подать объявление'}}],[{'action':{'type':'open_link','link':SITE+'/auth/vk-bot?ticket='+mine,'label':'Войти / личный кабинет'}}]]}
  eid=str(event.get('event_id') or str(peer)+':'+str(msg.get('id')))
  rid=int.from_bytes(hashlib.sha256(eid.encode()).digest()[:4],'big')&0x7fffffff
  api('messages.send',{'peer_id':peer,'random_id':rid or 1,'message':answer,'keyboard':json.dumps(buttons,ensure_ascii=False)})
